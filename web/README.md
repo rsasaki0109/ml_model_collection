@@ -25,6 +25,13 @@ and run it; adjust the score threshold live, save the annotated frame, or go
 full screen. The UI is in English or Japanese (button at the top). Backends: **WebAssembly** (CPU, SIMD,
 multi-threaded) everywhere; **WebGPU** where the browser supports it.
 
+**Compare two models:** press *Compare two models*, then tap a second card: slot A
+and slot B run on the same frame and are drawn side by side (or stacked, whichever
+fits the screen), each with its own latency, score threshold and result list. The
+two slots may be different tasks (e.g. detection vs. pose). The pair is kept in
+the URL, so `#model=dfine_n&vs=yolox_s` is a shareable link; for automated checks,
+slot B's result is exposed as `window.mlmcLastB` next to `window.mlmcLast`.
+
 ## Models
 
 | Task | Models | Where the browser gets the ONNX file |

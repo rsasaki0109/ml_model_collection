@@ -1,6 +1,7 @@
 // In-browser demo: pick a model from catalog.json (generated from model.yaml
 // by tools/build_web_catalog.py), load it into ONNX Runtime Web, run it on a
-// sample video, the camera or a local photo / video.
+// sample video, the camera or a local photo / video. Compare mode runs two
+// models (slots A and B) on the same frame, side by side.
 
 import { createRunner } from "./runners.js";
 import { depthAt, drawResult } from "./render.js";
@@ -17,6 +18,8 @@ const TASKS = [
   ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"],
 ];
 const DEFAULT_MODELS = ["dfine_n", "mobilenetv4_conv_small", "yunet_n"];
+const SLOT_NAMES = ["A", "B"];
+const SLOT_COLORS = ["#5b8cff", "#f472b6"];
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -26,22 +29,27 @@ const ui = {
   loadingBar: $("loading-bar"), loadingDetail: $("loading-detail"), toast: $("toast"),
   pause: $("pause"), flip: $("flip"), snapshot: $("snapshot"), fullscreen: $("fullscreen"),
   srcSample: $("src-sample"), srcCamera: $("src-camera"), srcMedia: $("src-media"), mediaFile: $("media-file"),
-  thrWrap: $("thr-wrap"), thr: $("thr"), thrVal: $("thr-val"), blendWrap: $("blend-wrap"), blend: $("blend"),
+  thrList: $("thr-list"), blendWrap: $("blend-wrap"), blend: $("blend"),
   results: $("results"), tasks: $("tasks"), models: $("models"), onnxFile: $("onnx-file"),
+  compare: $("compare"), slots: $("slots"),
   env: $("env"), clearCache: $("clear-cache"), video: $("video"),
 };
 const viewCtx = ui.view.getContext("2d");
 
+const newSlot = () => ({ model: null, runner: null, used: null, out: null });
 const state = {
   ort: null, catalog: null, classnames: null,
-  task: null, selected: null,      // selected model (catalog entry)
-  runner: null, runnerModel: null, backendUsed: null,
+  task: null,
+  selected: [null, null],          // model chosen per slot (catalog entries)
+  slots: [newSlot(), newSlot()],   // loaded runners per slot
+  compare: false, focus: 0,        // compare mode; slot a card tap fills
   busy: false, loading: false,
   source: null,                    // "sample" | "camera" | "media-video" | "image"
   image: null,
   frame: document.createElement("canvas"),
   facing: "environment", stream: null, paused: false,
-  last: null, fps: 0,
+  last: null,                      // {W, H, frame, layout}
+  fps: 0,
   sources: {},                     // model name -> {kind, url}
   sizes: {},                       // model name -> bytes | null
   backend: localStorage.getItem("mlmc-backend") || "wasm",
@@ -50,6 +58,8 @@ const state = {
 const byName = (n) => state.catalog.models.find((m) => m.name === n);
 const mb = (n) => `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
 const threads = () => (self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
+const activeSlots = () => (state.compare ? [0, 1] : [0]);
+const loadedSlots = () => activeSlots().filter((i) => state.slots[i].runner);
 
 // --- feedback ----------------------------------------------------------------
 
@@ -81,7 +91,7 @@ async function sourceOf(m) {
   return s;
 }
 
-function sourceLabel(m, s) {
+function sourceLabel(s) {
   if (s.kind === "url") return `⬇ ${t("src.url", { host: new URL(s.url).hostname })}`;
   if (s.kind === "site") return `📦 ${t("src.site")}`;
   return `📂 ${t("src.file")}`;
@@ -103,12 +113,38 @@ function renderTasks() {
   }
 }
 
+function renderSlots() {
+  ui.compare.classList.toggle("active", state.compare);
+  ui.compare.setAttribute("aria-pressed", String(state.compare));
+  ui.slots.hidden = !state.compare;
+  ui.slots.innerHTML = "";
+  if (!state.compare) return;
+  SLOT_NAMES.forEach((name, i) => {
+    const b = document.createElement("button");
+    b.className = "slot";
+    b.classList.toggle("focus", state.focus === i);
+    b.style.setProperty("--slot", SLOT_COLORS[i]);
+    const m = state.selected[i];
+    b.innerHTML = "<b></b><span></span>";
+    b.firstChild.textContent = name;
+    b.lastChild.textContent = m ? m.display_name : t("cmp.empty");
+    b.onclick = () => { state.focus = i; renderSlots(); if (m) { state.task = m.task; renderTasks(); renderModels(); } };
+    ui.slots.append(b);
+  });
+  const hint = document.createElement("small");
+  hint.className = "muted";
+  hint.textContent = t("cmp.hint", { s: SLOT_NAMES[state.focus] });
+  ui.slots.append(hint);
+}
+
 function renderModels() {
   ui.models.innerHTML = "";
   for (const m of state.catalog.models.filter((x) => x.task === state.task)) {
     const card = document.createElement("button");
     card.className = "model-card";
-    card.classList.toggle("active", state.selected?.name === m.name);
+    const inSlots = activeSlots().filter((i) => state.selected[i]?.name === m.name);
+    card.classList.toggle("active", inSlots.length > 0);
+    if (inSlots.length) card.style.setProperty("--slot", SLOT_COLORS[inSlots[0]]);
     const lic = m.license;
     card.innerHTML = `
       <div class="head"><span class="name"></span><span class="state"></span></div>
@@ -119,14 +155,14 @@ function renderModels() {
       <div class="summary"></div>
       <div class="hint" hidden></div>
       <a class="more" target="_blank" rel="noopener"></a>`;
-    card.querySelector(".name").textContent = m.display_name;
+    card.querySelector(".name").textContent = (state.compare && inSlots.length ? `${inSlots.map((i) => SLOT_NAMES[i]).join("+")} · ` : "") + m.display_name;
     card.querySelector(".summary").textContent = m.summary;
     const more = card.querySelector(".more");
     more.href = REPO + m.page;
     more.textContent = `${t("model.page")} ↗`;
     more.onclick = (e) => e.stopPropagation();
-    if (state.runnerModel?.name === m.name) card.querySelector(".state").textContent = `● ${t("load.ready")}`;
-    card.onclick = () => selectModel(m);
+    if (inSlots.some((i) => state.slots[i].model?.name === m.name)) card.querySelector(".state").textContent = `● ${t("load.ready")}`;
+    card.onclick = () => selectModel(m, state.compare ? state.focus : 0);
     ui.models.append(card);
     decorateCard(card, m);
   }
@@ -134,7 +170,7 @@ function renderModels() {
 
 async function decorateCard(card, m) {
   const s = await sourceOf(m);
-  card.querySelector(".src").textContent = sourceLabel(m, s);
+  card.querySelector(".src").textContent = sourceLabel(s);
   if (s.kind === "file") {
     const h = card.querySelector(".hint");
     h.hidden = false;
@@ -154,14 +190,41 @@ async function decorateCard(card, m) {
   }
 }
 
-async function selectModel(m) {
-  state.selected = m;
-  history.replaceState(null, "", `#model=${m.name}`);
-  localStorage.setItem("mlmc-model", m.name);
+function updateHash() {
+  const a = state.selected[0], b = state.selected[1];
+  const h = new URLSearchParams();
+  if (a) h.set("model", a.name);
+  if (state.compare && b) h.set("vs", b.name);
+  history.replaceState(null, "", `#${h}`);
+  if (a) localStorage.setItem("mlmc-model", a.name);
+}
+
+let fileSlot = 0;
+async function selectModel(m, slot) {
+  state.selected[slot] = m;
+  updateHash();
+  renderSlots();
   renderModels();
   const s = await sourceOf(m);
-  if (s.kind === "file") { ui.onnxFile.click(); return; }
-  loadModel(m);
+  if (s.kind === "file") { fileSlot = slot; ui.onnxFile.click(); return; }
+  loadModel(m, slot);
+}
+
+function setCompare(on) {
+  state.compare = on;
+  if (on) {
+    state.focus = state.selected[1] ? 0 : 1;
+    if (state.selected[1] && !state.slots[1].runner) loadModel(state.selected[1], 1);
+  } else {
+    releaseSlot(1);
+    state.focus = 0;
+  }
+  state.fps = 0;
+  updateHash();
+  renderSlots();
+  renderModels();
+  setupTuning();
+  if (state.source === "image") processImage();
 }
 
 // --- ONNX Runtime ------------------------------------------------------------------
@@ -190,42 +253,44 @@ async function createSession(bytes) {
   return { session: await ort.InferenceSession.create(bytes, opts(["wasm"])), used: `WASM×${threads()}` };
 }
 
-async function loadModel(m, fileBytes = null, fileName = null) {
+function releaseSlot(i) {
+  const s = state.slots[i];
+  s.runner?.session.release?.();
+  state.slots[i] = newSlot();
+}
+
+async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
   if (state.loading) return;
   state.loading = true;
   ui.start.disabled = true;
   try {
-    if (state.runner) {
-      await state.runner.session.release?.();
-      state.runner = null;
-      state.runnerModel = null;
-    }
+    releaseSlot(slot);
     let bytes = fileBytes;
+    const tag = state.compare ? `${SLOT_NAMES[slot]} · ${m.display_name}` : m.display_name;
     if (!bytes) {
       const s = await sourceOf(m);
       const titles = { downloading: "load.downloading", cached: "load.cached", verifying: "load.verifying" };
-      showLoading(`${t("load.downloading")} — ${m.display_name}`, 0, state.sizes[m.name]);
+      showLoading(`${t("load.downloading")} — ${tag}`, 0, state.sizes[m.name]);
       bytes = await fetchModel(s.url, {
         sha256: s.kind === "url" ? m.sha256 : null,
-        onProgress: (got, total) => showLoading(`${t("load.downloading")} — ${m.display_name}`, got, total),
-        onStatus: (st) => showLoading(`${t(titles[st])} — ${m.display_name}`),
+        onProgress: (got, total) => showLoading(`${t("load.downloading")} — ${tag}`, got, total),
+        onStatus: (st) => showLoading(`${t(titles[st])} — ${tag}`),
       });
     }
-    showLoading(`${t("load.session")} — ${m.display_name}`, bytes.byteLength, bytes.byteLength);
+    showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
     const { session, used } = await createSession(bytes);
-    state.runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
-    state.runnerModel = m;
-    state.backendUsed = used;
-    state.last = null;
+    const runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
+    if (state.slots[slot].runner) releaseSlot(slot);
+    state.slots[slot] = { model: m, runner, used, out: null };
     state.fps = 0;
-    ui.hudModel.hidden = false;
-    ui.hudModel.textContent = `${m.display_name} · ${used}`;
-    ui.hudPerf.hidden = true;
-    setupTuning(m);
+    setupTuning();
     ui.loading.hidden = true;
     ui.empty.hidden = true;
-    toast(`✓ ${m.display_name} — ${t("load.ready")}${fileName ? ` (${fileName})` : ""}`, { ms: 1800 });
+    toast(`✓ ${tag} — ${t("load.ready")}${fileName ? ` (${fileName})` : ""}`, { ms: 1800 });
     state.loading = false;
+    // compare mode: load the other slot too if it is chosen but not loaded yet
+    const next = activeSlots().find((i) => state.selected[i] && !state.slots[i].runner);
+    if (next !== undefined) setTimeout(() => selectModel(state.selected[next], next));
     if (!state.source) startSample();
     else if (state.source === "image") processImage();
     if (window.innerWidth < 900) ui.viewer.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -244,14 +309,29 @@ async function loadModel(m, fileBytes = null, fileName = null) {
   }
 }
 
-function setupTuning(m) {
-  const thr = m.settings.score_thr;
-  ui.thrWrap.hidden = thr === undefined;
-  if (thr !== undefined) {
-    ui.thr.value = thr;
-    ui.thrVal.textContent = Number(thr).toFixed(2);
+/** One score-threshold slider per loaded slot whose model has one (defaults from the catalog). */
+function setupTuning() {
+  ui.thrList.innerHTML = "";
+  for (const i of loadedSlots()) {
+    const r = state.slots[i].runner;
+    if (r.s.score_thr === undefined) continue;
+    const row = document.createElement("label");
+    row.innerHTML = `<span></span> <input type="range" min="0.05" max="0.95" step="0.05"><output class="mono"></output>`;
+    row.firstChild.textContent = t("tune.threshold") + (state.compare ? ` ${SLOT_NAMES[i]}` : "");
+    const input = row.querySelector("input"), out = row.querySelector("output");
+    if (state.compare) input.style.accentColor = SLOT_COLORS[i];
+    input.value = r.s.score_thr;
+    out.textContent = Number(r.s.score_thr).toFixed(2);
+    input.oninput = () => {
+      const v = Number(input.value);
+      out.textContent = v.toFixed(2);
+      r.s = { ...r.s, score_thr: v };
+      if (state.source === "image") processImage();
+    };
+    ui.thrList.append(row);
   }
-  ui.blendWrap.hidden = !["depth_estimation", "background_removal"].includes(m.task);
+  const models = loadedSlots().map((i) => state.slots[i].model);
+  ui.blendWrap.hidden = !models.some((m) => ["depth_estimation", "background_removal"].includes(m.task));
 }
 
 // --- inputs -----------------------------------------------------------------------
@@ -271,9 +351,13 @@ function stopCamera() {
   state.stream = null;
 }
 
+function resetRunners() {
+  for (const s of state.slots) s.runner?.reset?.();
+}
+
 function useVideo(kind, setup) {
   stopCamera();
-  state.runner?.reset?.();
+  resetRunners();
   const v = ui.video;
   v.pause();
   v.srcObject = null;
@@ -310,7 +394,7 @@ function openMedia(file) {
   ui.video.pause();
   const img = new Image();
   img.onload = () => {
-    state.runner?.reset?.();
+    resetRunners();
     state.image = img;
     markSource("image");
     processImage();
@@ -328,6 +412,70 @@ function setPaused(p) {
   }
 }
 
+// --- drawing ------------------------------------------------------------------------
+
+/** Panel offsets for the active slots: side by side or stacked, whichever fills the viewer better. */
+function layoutFor(W, H) {
+  if (!state.compare) return { cw: W, ch: H, panels: [[0, 0]] };
+  const box = ui.viewer.parentElement.getBoundingClientRect();
+  const target = box.width / Math.max(1, Math.min(window.innerHeight * (window.innerWidth < 900 ? 0.58 : 0.72), box.width * 2));
+  const side = Math.abs(Math.log((2 * W / H) / target)) <= Math.abs(Math.log((W / (2 * H)) / target));
+  return side ? { cw: 2 * W, ch: H, panels: [[0, 0], [W, 0]] } : { cw: W, ch: 2 * H, panels: [[0, 0], [0, H]] };
+}
+
+function fitViewer(cw, ch) {
+  if (ui.view.width !== cw || ui.view.height !== ch) {
+    ui.view.width = cw;
+    ui.view.height = ch;
+    ui.viewer.style.aspectRatio = `${cw} / ${ch}`;
+  }
+}
+
+function panelLabel(text, x, y, color, W, H) {
+  const fs = Math.max(12, Math.round(Math.max(W, H) / 45));
+  viewCtx.font = `700 ${fs}px system-ui, sans-serif`;
+  const w = viewCtx.measureText(text).width + fs;
+  viewCtx.fillStyle = "rgba(10,13,20,.75)";
+  viewCtx.fillRect(x + fs * 0.5, y + fs * 0.5, w, fs * 1.6);
+  viewCtx.fillStyle = color;
+  viewCtx.fillRect(x + fs * 0.5, y + fs * 0.5, fs * 0.3, fs * 1.6);
+  viewCtx.fillStyle = "#fff";
+  viewCtx.fillText(text, x + fs * 1.1, y + fs * 1.65);
+}
+
+function redraw() {
+  const l = state.last;
+  if (!l) return;
+  const { W, H, frame, layout } = l;
+  activeSlots().forEach((i, k) => {
+    const [ox, oy] = layout.panels[k];
+    const slot = state.slots[i];
+    viewCtx.save();
+    viewCtx.beginPath();
+    viewCtx.rect(ox, oy, W, H);
+    viewCtx.clip();
+    viewCtx.translate(ox, oy);
+    viewCtx.drawImage(frame, 0, 0);
+    if (slot.out) {
+      drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, { blend: Number(ui.blend.value) });
+    } else if (state.compare) {
+      viewCtx.fillStyle = "rgba(5,7,12,.6)";
+      viewCtx.fillRect(0, 0, W, H);
+    }
+    viewCtx.restore();
+    if (state.compare) {
+      const name = slot.model?.display_name ?? state.selected[i]?.display_name ?? t("cmp.empty");
+      const ms = slot.out ? `  ${slot.out.ms.infer.toFixed(0)} ms` : "";
+      panelLabel(`${SLOT_NAMES[i]} · ${name}${ms}`, ox, oy, SLOT_COLORS[i], W, H);
+    }
+  });
+  if (state.compare && layout.panels.length === 2) {
+    const [x, y] = layout.panels[1];
+    viewCtx.fillStyle = "#0b0e14";
+    if (x) viewCtx.fillRect(x - 2, 0, 4, H); else viewCtx.fillRect(0, y - 2, W, 4);
+  }
+}
+
 // --- inference loop -----------------------------------------------------------------
 
 function grabFrame(el, W, H) {
@@ -337,58 +485,52 @@ function grabFrame(el, W, H) {
   return f;
 }
 
-function fitViewer(W, H) {
-  if (ui.view.width !== W || ui.view.height !== H) {
-    ui.view.width = W;
-    ui.view.height = H;
-    ui.viewer.style.aspectRatio = `${W} / ${H}`;
-  }
-}
-
-function redraw() {
-  const l = state.last;
-  if (!l) return;
-  viewCtx.drawImage(l.frame, 0, 0);
-  drawResult(viewCtx, l.frame, l.result, l.W, l.H, state.catalog.labels, { blend: Number(ui.blend.value) });
-}
-
 async function step(el, W, H) {
   const frame = grabFrame(el, W, H);
-  fitViewer(W, H);
-  if (!state.runner || state.loading) {
-    viewCtx.drawImage(frame, 0, 0);
-    return;
-  }
+  const layout = layoutFor(W, H);
+  fitViewer(layout.cw, layout.ch);
+  const slots = state.loading ? [] : loadedSlots();
   const t0 = performance.now();
-  let out;
-  try {
-    out = await state.runner.run(frame, W, H);
-  } catch (e) {
-    console.error(e);
-    toast(t("err.infer", { msg: e.message ?? e }), { error: true });
-    state.runner = null;
-    state.runnerModel = null;
-    renderModels();
-    return;
+  for (const i of activeSlots()) if (!slots.includes(i)) state.slots[i].out = null;
+  for (const i of slots) {
+    try {
+      state.slots[i].out = await state.slots[i].runner.run(frame, W, H);
+    } catch (e) {
+      console.error(e);
+      toast(t("err.infer", { msg: e.message ?? e }), { error: true });
+      releaseSlot(i);
+      renderModels();
+      return;
+    }
   }
-  state.last = { result: out.result, W, H, frame };
-  window.mlmcLast = out.result; // for automated checks (see web/README.md)
+  state.last = { W, H, frame, layout };
   redraw();
+  if (!slots.length) { ui.hudPerf.hidden = true; return; }
+  window.mlmcLast = state.slots[0].out?.result; // for automated checks (see web/README.md)
+  window.mlmcLastB = state.slots[1].out?.result;
   const total = performance.now() - t0;
   state.fps = state.fps ? 0.85 * state.fps + 0.15 * (1000 / total) : 1000 / total;
+  const fps = state.source === "image" ? "" : `${state.fps.toFixed(1)} ${t("perf.fps")}`;
+  ui.hudModel.hidden = state.compare;
+  ui.hudPerf.parentElement.classList.toggle("right", state.compare);
+  if (!state.compare) {
+    const s = state.slots[0];
+    ui.hudModel.textContent = `${s.model.display_name} · ${s.used}`;
+  }
   ui.hudPerf.hidden = false;
-  ui.hudPerf.textContent = `${out.ms.infer.toFixed(0)} ms`
-    + (state.source === "image" ? "" : ` · ${state.fps.toFixed(1)} ${t("perf.fps")}`);
-  showResults(out.result);
+  ui.hudPerf.textContent = state.compare
+    ? [state.slots[0].used, fps].filter(Boolean).join(" · ")
+    : [`${state.slots[0].out.ms.infer.toFixed(0)} ms`, fps].filter(Boolean).join(" · ");
+  showResults();
 }
 
-function showResults(res) {
-  ui.results.innerHTML = "";
+function resultNodes(res) {
+  const nodes = [];
   const tag = (text) => {
     const s = document.createElement("span");
     s.className = "tag";
     s.textContent = text;
-    ui.results.append(s);
+    nodes.push(s);
   };
   switch (res.kind) {
     case "classes":
@@ -397,7 +539,7 @@ function showResults(res) {
         row.className = "cls";
         row.innerHTML = `<span></span><span class="meter"><div style="width:${(100 * c.score).toFixed(1)}%"></div></span><span class="mono">${(100 * c.score).toFixed(1)}%</span>`;
         row.firstChild.textContent = c.name;
-        ui.results.append(row);
+        nodes.push(row);
       }
       break;
     case "boxes": {
@@ -414,6 +556,28 @@ function showResults(res) {
       break;
     case "alpha": tag(t("res.alpha")); break;
     default:
+  }
+  return nodes;
+}
+
+function showResults() {
+  ui.results.innerHTML = "";
+  ui.results.classList.toggle("split", state.compare);
+  for (const i of activeSlots()) {
+    const s = state.slots[i];
+    if (!s.out) continue;
+    if (!state.compare) { ui.results.append(...resultNodes(s.out.result)); continue; }
+    const col = document.createElement("div");
+    col.className = "res-col";
+    col.style.setProperty("--slot", SLOT_COLORS[i]);
+    const h = document.createElement("div");
+    h.className = "res-head";
+    h.textContent = `${SLOT_NAMES[i]} · ${s.model.display_name} — ${s.out.ms.infer.toFixed(0)} ms`;
+    const body = document.createElement("div");
+    body.className = "res-body";
+    body.append(...resultNodes(s.out.result));
+    col.append(h, body);
+    ui.results.append(col);
   }
 }
 
@@ -440,9 +604,10 @@ async function loop() {
 function snapshot() {
   ui.view.toBlob((blob) => {
     if (!blob) return;
+    const names = loadedSlots().map((i) => state.slots[i].model.name).join("-vs-") || "frame";
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `mlmc-${state.runnerModel?.name ?? "frame"}-${Date.now()}.png`;
+    a.download = `mlmc-${names}-${Date.now()}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }, "image/png");
@@ -456,6 +621,20 @@ function toggleFullscreen() {
   } else {
     ui.viewer.classList.add("immersive"); // iPhone Safari: no element fullscreen
   }
+}
+
+/** Which slot panel and frame pixel a click on the canvas hits. */
+function hitTest(e) {
+  const l = state.last;
+  if (!l) return null;
+  const r = ui.view.getBoundingClientRect();
+  const { cw, ch, panels } = l.layout;
+  const k = Math.min(r.width / cw, r.height / ch); // object-fit: contain
+  const cx = (e.clientX - r.left - (r.width - cw * k) / 2) / k;
+  const cy = (e.clientY - r.top - (r.height - ch * k) / 2) / k;
+  const p = panels.findIndex(([ox, oy]) => cx >= ox && cx < ox + l.W && cy >= oy && cy < oy + l.H);
+  if (p < 0) return null;
+  return { slot: activeSlots()[p], x: cx - panels[p][0], y: cy - panels[p][1] };
 }
 
 // --- settings ---------------------------------------------------------------------------
@@ -473,8 +652,10 @@ function applyLang() {
   ui.noWebgpu.textContent = "gpu" in navigator ? "" : `— ${t("set.noWebgpu")}`;
   if (state.catalog) {
     renderTasks();
+    renderSlots();
     renderModels();
-    if (state.last) showResults(state.last.result);
+    if (state.last) { redraw(); showResults(); }
+    setupTuning();
   }
   setPaused(state.paused);
 }
@@ -488,10 +669,10 @@ function bind() {
   };
   for (const r of document.querySelectorAll("input[name=backend]")) {
     if (r.value === "webgpu" && !("gpu" in navigator)) r.disabled = true;
-    r.onchange = () => {
+    r.onchange = async () => {
       state.backend = r.value;
       localStorage.setItem("mlmc-backend", r.value);
-      if (state.runnerModel) loadModel(state.runnerModel);
+      for (const i of loadedSlots()) await loadModel(state.slots[i].model, i);
     };
   }
   ui.clearCache.onclick = async () => {
@@ -499,13 +680,14 @@ function bind() {
     updateEnv();
     renderModels();
   };
-  ui.start.onclick = () => state.selected && selectModel(state.selected);
+  ui.start.onclick = () => state.selected[0] && selectModel(state.selected[0], 0);
+  ui.compare.onclick = () => setCompare(!state.compare);
   ui.onnxFile.onchange = async () => {
     const f = ui.onnxFile.files[0];
     ui.onnxFile.value = "";
     if (!f) return;
     showLoading(f.name);
-    loadModel(state.selected, new Uint8Array(await f.arrayBuffer()), f.name);
+    loadModel(state.selected[fileSlot], fileSlot, new Uint8Array(await f.arrayBuffer()), f.name);
   };
   ui.srcSample.onclick = startSample;
   ui.srcCamera.onclick = startCamera;
@@ -528,27 +710,19 @@ function bind() {
       setPaused(!state.paused);
     }
   });
-  ui.thr.oninput = () => {
-    const v = Number(ui.thr.value);
-    ui.thrVal.textContent = v.toFixed(2);
-    if (state.runner) state.runner.s = { ...state.runner.s, score_thr: v };
-    if (state.source === "image") processImage();
-  };
   ui.blend.oninput = redraw;
   ui.view.onclick = (e) => {
-    const l = state.last;
-    if (!l) return;
-    const r = ui.view.getBoundingClientRect();
-    // object-fit: contain — map the click into the drawn picture
-    const k = Math.min(r.width / l.W, r.height / l.H);
-    const x = (e.clientX - r.left - (r.width - l.W * k) / 2) / k;
-    const y = (e.clientY - r.top - (r.height - l.H * k) / 2) / k;
-    const d = depthAt(l.result, x, y, l.W, l.H);
+    const h = hitTest(e);
+    const out = h && state.slots[h.slot].out;
+    if (!out) return;
+    const d = depthAt(out.result, h.x, h.y, state.last.W, state.last.H);
     if (d != null) toast(t("res.depthAt", { d: d.toFixed(2) }), { ms: 2000 });
   };
   window.addEventListener("hashchange", () => {
-    const m = byName(new URLSearchParams(location.hash.slice(1)).get("model"));
-    if (m && m.name !== state.selected?.name) { state.task = m.task; renderTasks(); selectModel(m); }
+    const q = new URLSearchParams(location.hash.slice(1));
+    const a = byName(q.get("model")), b = byName(q.get("vs"));
+    if (b && !state.compare) { state.selected[1] = b; setCompare(true); }
+    if (a && a.name !== state.selected[0]?.name) { state.task = a.task; renderTasks(); selectModel(a, 0); }
   });
 }
 
@@ -566,8 +740,8 @@ async function main() {
     toast(`catalog.json: ${e.message}. Serve the repository over http (python -m http.server).`, { error: true, ms: 0 });
     return;
   }
-  const wanted = new URLSearchParams(location.hash.slice(1)).get("model") || localStorage.getItem("mlmc-model");
-  let m = byName(wanted);
+  const q = new URLSearchParams(location.hash.slice(1));
+  let m = byName(q.get("model") || localStorage.getItem("mlmc-model"));
   if (!m) {
     for (const n of DEFAULT_MODELS) {
       const c = byName(n);
@@ -575,9 +749,12 @@ async function main() {
     }
   }
   m ??= state.catalog.models[0];
-  state.selected = m;
+  state.selected[0] = m;
   state.task = m.task;
+  const vs = byName(q.get("vs"));
+  if (vs) { state.selected[1] = vs; state.compare = true; state.focus = 1; }
   renderTasks();
+  renderSlots();
   renderModels();
   applyLang();
   updateEnv();
