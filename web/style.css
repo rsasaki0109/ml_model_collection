@@ -218,3 +218,37 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); }
   .brand small { display: none; }
   .hud-bottom .icon-btn { min-width: 38px; min-height: 38px; }
 }
+
+/* --- benchmark dialog ------------------------------------------------------- */
+#bench { width: min(760px, calc(100vw - 24px)); }
+.bench-intro { margin: -4px 0 0; font-size: .88rem; }
+.bench input[type=text] {
+  background: var(--surface-2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; font: inherit; width: 100%;
+}
+.bench #bench-env { margin: 0; font-size: .78rem; word-break: break-word; }
+.bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.bench fieldset.bench-row { display: flex; }
+.bench .bench-row button:not(.primary) { justify-self: auto; }
+.bench-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; }
+.bench .bench-model { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: center; font-size: .9rem; }
+.bench .bench-model small { grid-column: 2; font-size: .75rem; }
+.bench .bench-model:has(input:disabled) { opacity: .5; }
+.bench-close { margin-left: auto; }
+.bench.running .bench-models, .bench.running fieldset { opacity: .55; pointer-events: none; }
+.bench-table-wrap { overflow-x: auto; }
+.bench-table-wrap:has(table:empty) { display: none; }
+#bench-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+#bench-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: .76rem; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+#bench-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#bench-table td.mono { text-align: right; white-space: nowrap; }
+#bench-table td.bench-err { color: var(--bad); font-size: .8rem; word-break: break-word; }
+#bench-table td small { font-size: .72rem; }
+#bench-table td:first-child { white-space: nowrap; }
+#open-bench { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.bench-bar { background: linear-gradient(90deg, rgba(91, 140, 255, .28) var(--w), transparent var(--w)); }
+@media (max-width: 520px) {
+  #open-bench [data-i18n] { display: none; }
+  #bench-table th:nth-child(n+4), #bench-table td.mono:nth-child(n+4) { display: none; }
+  #bench-table td, #bench-table th { padding: 6px 5px; }
+}
