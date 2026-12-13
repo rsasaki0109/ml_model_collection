@@ -48,11 +48,69 @@ export function toCHW(img, { scale = 1 / 255, mean = [0, 0, 0], std = [1, 1, 1],
 /** Keep the aspect ratio, pad to size x size with grey 114 (tools/mlmc/detection.py letterbox). */
 export function letterbox(src, W, H, size, center) {
   const r = Math.min(size / H, size / W);
-  const nw = Math.round(W * r), nh = Math.round(H * r);
+  const nw = roundHalfEven(W * r), nh = roundHalfEven(H * r);
   const px = center ? Math.floor((size - nw) / 2) : 0;
   const py = center ? Math.floor((size - nh) / 2) : 0;
-  const img = resample(src, size, size, null, { fill: "rgb(114,114,114)", dx: px, dy: py, dw: nw, dh: nh });
+  const img = { width: size, height: size, data: new Uint8ClampedArray(size * size * 4).fill(114) };
+  cv2ResizeLinear(pixels(src, W, H), nw, nh, img, px, py);
   return { img, r, px, py };
+}
+
+/** Python's round(): halves to even (int(round(x)) in the Python runners). */
+function roundHalfEven(x) {
+  const f = Math.floor(x), d = x - f;
+  return d > 0.5 || (d === 0.5 && f % 2 === 1) ? f + 1 : f;
+}
+
+/**
+ * cv2.resize(..., interpolation=cv2.INTER_LINEAR) of RGBA ``img`` to dw x dh,
+ * written into ``out`` (RGBA, width out.width) at (ox, oy). Half-pixel centres,
+ * edge clamping and 11-bit fixed-point weights as OpenCV; the canvas's own
+ * scaling filters (antialiased) differ enough to move detection scores.
+ */
+export function cv2ResizeLinear(img, dw, dh, out, ox = 0, oy = 0) {
+  const { width: sw, height: sh, data: src } = img;
+  const SCALE = 2048;
+  const axis = (sn, dn) => {
+    const i0 = new Int32Array(dn), i1 = new Int32Array(dn), w0 = new Int32Array(dn), w1 = new Int32Array(dn);
+    const k = sn / dn;
+    for (let d = 0; d < dn; d++) {
+      let f = (d + 0.5) * k - 0.5;
+      let s = Math.floor(f);
+      f -= s;
+      if (s < 0) { s = 0; f = 0; }
+      if (s >= sn - 1) { s = sn - 1; f = 0; }
+      i0[d] = s; i1[d] = Math.min(s + 1, sn - 1);
+      w1[d] = Math.round(f * SCALE); w0[d] = SCALE - w1[d];
+    }
+    return { i0, i1, w0, w1 };
+  };
+  const X = axis(sw, dw), Y = axis(sh, dh);
+  const row0 = new Int32Array(dw * 3), row1 = new Int32Array(dw * 3);
+  const hrow = (y, row) => {
+    const o = y * sw * 4;
+    for (let x = 0; x < dw; x++) {
+      const a = o + 4 * X.i0[x], b = o + 4 * X.i1[x], wa = X.w0[x], wb = X.w1[x];
+      row[3 * x] = src[a] * wa + src[b] * wb;
+      row[3 * x + 1] = src[a + 1] * wa + src[b + 1] * wb;
+      row[3 * x + 2] = src[a + 2] * wa + src[b + 2] * wb;
+    }
+  };
+  const D = out.data, OW = out.width;
+  for (let y = 0; y < dh; y++) {
+    hrow(Y.i0[y], row0);
+    hrow(Y.i1[y], row1);
+    const wa = Y.w0[y], wb = Y.w1[y];
+    let o = 4 * ((oy + y) * OW + ox);
+    for (let x = 0; x < dw; x++, o += 4) {
+      for (let c = 0; c < 3; c++) {
+        // ((row0 * wa) + (row1 * wb) + 2^21) >> 22, as OpenCV's FixedPtCast
+        D[o + c] = Math.floor((row0[3 * x + c] * wa + row1[3 * x + c] * wb + 2097152) / 4194304);
+      }
+      D[o + 3] = 255;
+    }
+  }
+  return out;
 }
 
 function iou(a, b) {

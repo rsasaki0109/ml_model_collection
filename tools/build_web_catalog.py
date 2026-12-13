@@ -142,7 +142,7 @@ def bundled() -> list[str]:
     return [e["name"] for e in json.loads(build()[OUT])["models"] if e["site_path"]]
 
 
-def stage(dest: Path) -> None:
+def stage(dest: Path, only=None) -> None:
     """Copy the bundled models' fetched artifacts to ``dest/<name>/<file>``.
 
     float64 parts of a graph are moved to float32 on the way
@@ -155,6 +155,8 @@ def stage(dest: Path) -> None:
     from tools.mlmc.export import patch_for_web
 
     for name in bundled():
+        if only and name not in only:
+            continue
         m = get_model(name)
         src = m.artifact_path("onnx")
         if not src.exists():
@@ -186,9 +188,11 @@ def main():
                     help="print the model names the Pages workflow fetches, then exit")
     ap.add_argument("--stage", type=Path, metavar="DIR",
                     help="copy the bundled models' fetched ONNX files into DIR, then exit")
+    ap.add_argument("--only", nargs="+", metavar="MODEL",
+                    help="with --stage: only these bundled models (e.g. the browser tests' subset)")
     args = ap.parse_args()
     if args.stage:
-        stage(args.stage)
+        stage(args.stage, only=set(args.only) if args.only else None)
         return
     if args.list_bundled:
         print(" ".join(bundled()))

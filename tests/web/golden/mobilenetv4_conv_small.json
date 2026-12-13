@@ -1,0 +1,29 @@
+{
+ "model": "mobilenetv4_conv_small",
+ "image": "fixtures/frame.png",
+ "result": {
+  "kind": "classes",
+  "items": [
+   {
+    "name": "maze",
+    "score": 0.15681
+   },
+   {
+    "name": "palace",
+    "score": 0.14222
+   },
+   {
+    "name": "triumphal arch",
+    "score": 0.04271
+   },
+   {
+    "name": "ambulance",
+    "score": 0.02169
+   },
+   {
+    "name": "fountain",
+    "score": 0.02093
+   }
+  ]
+ }
+}

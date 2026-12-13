@@ -1,0 +1,71 @@
+"""Reference outputs of the Python runners for the browser tests.
+
+    python tools/fetch_model.py yunet_n mobilenetv4_conv_small yolox_s yolo26n_pose rvm_mobilenetv3
+    python tests/web/make_golden.py            # writes tests/web/golden/<model>.json
+
+The browser tests (tests/web/parity.spec.mjs) run the same models on the same
+image (fixtures/frame.png) in ONNX Runtime Web and compare with these files.
+Depth / alpha maps are sampled on a 64 x 36 grid (nearest), as the test does.
+Needs onnxruntime and opencv-python; regenerate when a runner or the fixture
+changes.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tools.mlmc.catalog import get_model  # noqa: E402
+
+MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3"]
+GRID = (64, 36)
+
+
+def grid(values: np.ndarray) -> list:
+    v = np.where(np.isfinite(values), values, np.nan).astype(np.float32)
+    g = cv2.resize(v, GRID, interpolation=cv2.INTER_NEAREST)
+    return [None if not np.isfinite(x) else round(float(x), 5) for x in g.ravel()]
+
+
+def to_json(res) -> dict:
+    r6 = lambda a: [round(float(x), 3) for x in a]  # noqa: E731
+    if hasattr(res, "labels") and hasattr(res, "boxes"):
+        return {"kind": "boxes", "items": [{"box": r6(b), "score": round(float(s), 4), "label": lab}
+                                           for b, s, lab in zip(res.boxes, res.scores, res.labels)]}
+    if hasattr(res, "landmarks"):
+        return {"kind": "faces", "items": [{"box": r6(b), "score": round(float(s), 4)}
+                                           for b, s in zip(res.boxes, res.scores)]}
+    if hasattr(res, "keypoints"):
+        return {"kind": "poses", "items": [{"box": r6(b), "score": round(float(s), 4),
+                                            "keypoints": [r6(k) for k in kp]}
+                                           for b, s, kp in zip(res.boxes, res.box_scores, res.keypoints)]}
+    if hasattr(res, "names"):
+        return {"kind": "classes", "items": [{"name": n, "score": round(float(s), 5)}
+                                             for n, s in zip(res.names, res.scores)]}
+    if hasattr(res, "alpha"):
+        return {"kind": "alpha", "grid": grid(res.alpha)}
+    if hasattr(res, "values"):
+        return {"kind": "depth", "grid": grid(res.values)}
+    raise TypeError(f"unknown result type {type(res).__name__}")
+
+
+def main() -> None:
+    names = sys.argv[1:] or MODELS
+    frame = cv2.imread(str(Path(__file__).parent / "fixtures" / "frame.png"))
+    out_dir = Path(__file__).parent / "golden"
+    out_dir.mkdir(exist_ok=True)
+    for name in names:
+        runner = get_model(name).load_runner(provider="cpu")
+        data = {"model": name, "image": "fixtures/frame.png", "result": to_json(runner(frame))}
+        (out_dir / f"{name}.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        print(f"[{name}] {data['result']['kind']} -> golden/{name}.json")
+
+
+if __name__ == "__main__":
+    main()
