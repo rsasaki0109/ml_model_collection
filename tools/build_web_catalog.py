@@ -76,6 +76,10 @@ WEB_RUNNERS: dict[str, tuple[str, dict]] = {
     "ppocrv5_mobile_en": ("ppocr", {"max_side": 1920}),
     "ppocrv6_small": ("ppocr", {"max_side": 1920}),
     "ppocrv6_tiny": ("ppocr", {"max_side": 1920}),
+    # promptable segmentation: the page prompts with the user's taps (points), not
+    # with the Python runner's default detector boxes; ``summary`` replaces model.yaml's
+    "edgetam": ("sam2", {"summary": "Meta EdgeTAM: on-device SAM 2 variant. Tap an object to cut it out; tap again to add, or exclude (right-click / − mode), parts."}),
+    "sam21_hiera_tiny": ("sam2", {"summary": "Meta SAM 2.1 (Hiera-Tiny, 38.9M). Tap an object to cut it out; more accurate than EdgeTAM, about 5× slower to encode an image."}),
     # Not listed: BiRefNet-lite (1024 px Swin graph, > 10 min per image on 4-thread
     # WebAssembly) and BEN2-Base (float16 graph, no WebAssembly kernels; untested on WebGPU).
 }
@@ -96,6 +100,8 @@ def browser_url(url: str | None) -> str | None:
 
 def entry(m) -> dict:
     runner, settings = WEB_RUNNERS[m.name]
+    settings = dict(settings)
+    summary = settings.pop("summary", m.meta.get("summary", ""))
     art = m.meta["artifacts"]["onnx"]
     lic = m.meta.get("license", {})
     w = lic.get("weights", {}).get("spdx")
@@ -114,7 +120,7 @@ def entry(m) -> dict:
         "name": m.name,
         "display_name": m.display_name,
         "task": m.task,
-        "summary": m.meta.get("summary", ""),
+        "summary": summary,
         "runner": runner,
         "settings": settings,
         "input_shape": art["input_shape"],

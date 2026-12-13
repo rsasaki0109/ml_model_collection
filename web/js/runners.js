@@ -8,11 +8,14 @@
 //   poses     {kind: "poses", items: [{box, score, keypoints: [[x, y, conf] x17]}]}
 //   depth     {kind: "depth", values: Float32Array, w, h, metric: bool}
 //   alpha     {kind: "alpha", values: Float32Array, w, h}
+//   text      {kind: "text", items: [{poly, text, score}]}            (ocr.js)
+//   mask      {kind: "mask", w, h, mask: Uint8Array, score, points}   (sam.js)
 
 import {
   cropImage, cv2ResizeLinear, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
 } from "./imgproc.js";
 import { PPOCR } from "./ocr.js";
+import { Sam2 } from "./sam.js";
 
 const IMAGENET_MEAN = [0.485, 0.456, 0.406];
 const IMAGENET_STD = [0.229, 0.224, 0.225];
@@ -390,6 +393,7 @@ export const RUNNERS = {
   moge2: MoGe2,
   rvm: Rvm,
   ppocr: PPOCR,
+  sam2: Sam2,
 };
 
 export function createRunner(ort, session, model, ctx) {

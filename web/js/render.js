@@ -121,6 +121,54 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
       ctx.fillStyle = "#ff0";
       ctx.fillText(it.text, x + 4, ty - 3);
     }
+  } else if (res.kind === "mask") {
+    // promptable segmentation: the object tinted with a white outline, then the prompts
+    if (res.mask) {
+      const { w, h, mask } = res;
+      const fill = makeCanvas(w, h), edge = makeCanvas(w, h);
+      const fi = fill.getContext("2d").createImageData(w, h), ei = edge.getContext("2d").createImageData(w, h);
+      const a = Math.round(150 * (opts.blend ?? 1));
+      for (let y = 0, i = 0; y < h; y++) {
+        for (let x = 0; x < w; x++, i++) {
+          if (!mask[i]) continue;
+          const o = 4 * i;
+          fi.data[o] = 70; fi.data[o + 1] = 130; fi.data[o + 2] = 255; fi.data[o + 3] = a;
+          if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - w] || !mask[i + w]) {
+            ei.data[o] = ei.data[o + 1] = ei.data[o + 2] = ei.data[o + 3] = 255;
+          }
+        }
+      }
+      fill.getContext("2d").putImageData(fi, 0, 0);
+      edge.getContext("2d").putImageData(ei, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(fill, 0, 0, W, H);
+      const k = Math.max(0.5, lw / 3); // outline about lw wide whatever the mask resolution
+      for (const [dx, dy] of [[0, 0], [k, 0], [-k, 0], [0, k], [0, -k]]) ctx.drawImage(edge, dx, dy, W, H);
+      ctx.imageSmoothingEnabled = true;
+    }
+    const r = Math.max(6, lw * 3);
+    for (const p of res.points) {
+      ctx.fillStyle = p.label ? "#22c55e" : "#ef4444";
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = Math.max(2, lw);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath(); // + or -
+      ctx.moveTo(p.x - r * 0.5, p.y);
+      ctx.lineTo(p.x + r * 0.5, p.y);
+      if (p.label) { ctx.moveTo(p.x, p.y - r * 0.5); ctx.lineTo(p.x, p.y + r * 0.5); }
+      ctx.stroke();
+    }
+    if (!res.points.length && opts.hint) {
+      ctx.font = `700 ${fs * 1.4}px system-ui, sans-serif`;
+      const tw = ctx.measureText(opts.hint).width, pad = fs;
+      ctx.fillStyle = "rgba(10,13,20,.72)";
+      ctx.fillRect((W - tw) / 2 - pad, H / 2 - fs * 1.6, tw + 2 * pad, fs * 2.6);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(opts.hint, (W - tw) / 2, H / 2 + fs * 0.35);
+    }
   } else if (res.kind === "depth") {
     // tools/mlmc/depth.py colorize: near = bright; 2nd-98th percentile per frame.
     const v = res.metric ? Float32Array.from(res.values, (d) => (Number.isFinite(d) ? 1 / Math.max(d, 1e-6) : NaN)) : res.values;

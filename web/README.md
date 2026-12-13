@@ -68,6 +68,7 @@ not comparable to the TensorRT / onnxruntime numbers in `model.yaml`.
 | Depth estimation | Depth-Anything-V2-S, MoGe-2-S (metric; tap the image to read metres) | 📦 bundled · ⬇ Hugging Face |
 | Background removal | RVM-MobileNetV3 (recurrent: best on video / camera) | 📦 bundled |
 | Text (OCR) | PP-OCRv5-mobile-EN, PP-OCRv6-small (multilingual, Japanese included), PP-OCRv6-tiny | ⬇ Hugging Face (detector, recognizer and dictionary) |
+| Tap to cut out | EdgeTAM, SAM2.1-Hiera-T (promptable segmentation: tap to include, right-click / − to exclude, save the cut-out as a transparent PNG) | ⬇ Hugging Face (encoder and decoder, weights in `.onnx_data` files) |
 
 - **⬇ download**: the artifact URL in `model.yaml` is fetched directly when its
   host sends CORS headers (Hugging Face, raw.githubusercontent.com), checked
@@ -115,6 +116,7 @@ on one 1280×720 frame of `assets/demo.mp4`, WebAssembly backend in Chromium:
 | Depth-Anything-V2-S | correlation 0.9999, mean relative difference 0.5 % |
 | MoGe-2-S (512 px input) | correlation 0.9997, median relative difference 0.9 % of metric depth |
 | RVM-MobileNetV3 | alpha identical (max difference 1e-8) |
+| EdgeTAM / SAM2.1-Hiera-T | same masks from the same point prompts (mask IoU ≥ 0.98, predicted IoU within 0.02), against `segment(points=...)` of the Python runner |
 | PP-OCRv5-mobile-EN / PP-OCRv6-small / PP-OCRv6-tiny | same text lines, polygons identical or within 1 px, identical text for every line read with confidence ≥ 0.9 (DB contours, min-area rectangle, Clipper unclip, OpenCV-compatible cubic `warpPerspective` and CTC decoding ported to JS) |
 
 Resizing follows the Python runners: PIL-compatible bicubic for the timm-style
@@ -145,6 +147,14 @@ then the recognizer on each line, six at a time. On 4-thread WebAssembly a
 PP-OCRv6-small and 1.7 s with PP-OCRv5-mobile-EN. The recognized lines are listed
 under the image, with a button that copies them as text.
 
+Tap to cut out encodes the image once (1024×1024; on 4-thread WebAssembly about
+0.9 s with EdgeTAM and 5 s with SAM2.1-Hiera-T) and keeps the embeddings; each
+tap then re-runs only the prompt decoder (about 0.1 s). A tap on a video pauses
+it on that frame; when it plays again, the same points are applied to every new
+frame (re-encoded each time, so about one frame per second with EdgeTAM). The
+benchmark times the encoder. Graphs whose weights are in a separate
+`<file>_data` file are loaded with ONNX Runtime's `externalData` option.
+
 ## Adding a model
 
 1. Implement (or reuse) a runner class in `web/js/runners.js` that mirrors the
@@ -171,6 +181,7 @@ web/
     ├── loader.js        download with progress, SHA-256 check, Cache Storage
     ├── runners.js       JS ports of the Python pre/post-processing
     ├── ocr.js           PP-OCR port: DB boxes (contours, min-area rect, unclip), crops, CTC decoding
-    ├── render.js        drawing (boxes, faces, skeletons, depth, alpha, text lines)
+    ├── sam.js           SAM 2 / EdgeTAM: encode once, decode each tap's point prompts
+    ├── render.js        drawing (boxes, faces, skeletons, depth, alpha, text lines, masks and prompts)
     └── imgproc.js       resampling (canvas and PIL-compatible), NMS, colour maps
 ```

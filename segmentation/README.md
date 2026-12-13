@@ -53,7 +53,9 @@ pixel, ADE20K names), both at source resolution (`tools/mlmc/segmentation.py`).
   (encoder + prompt decoder), pinned by SHA-256; Apache-2.0 upstream. By
   default they are prompted with **D-FINE-N boxes** ("detect, then
   segment"), so they return instance masks with D-FINE-N's labels and
-  scores; `segment()` accepts user boxes. The mask with the highest
+  scores; `segment(frame, boxes=...)` or `segment(frame, points=...,
+  labels=...)` takes user prompts instead (the in-browser demo's
+  tap-to-cut-out is the point path). The mask with the highest
   predicted IoU is kept. SAM2.1 masks match transformers' `Sam2Model` on the
   demo frame (IoU ≥ 0.99). EdgeTAM could **not** be parity-checked:
   `facebook/EdgeTAM` has no transformers-format checkpoint, and
