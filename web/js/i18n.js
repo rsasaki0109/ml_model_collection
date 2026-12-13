@@ -59,6 +59,9 @@ const STRINGS = {
     "perf.fps": "FPS",
     "license.weights": "weights",
     "model.page": "model page",
+    "btn.compare": "Compare two models",
+    "cmp.empty": "tap a model card",
+    "cmp.hint": "Tap a model card to put it in slot {s}. Both run on the same frame — any task.",
   },
   ja: {
     tagline: "コレクションのモデルを、あなたの端末だけで実行します。データは送信されません。",
@@ -117,6 +120,9 @@ const STRINGS = {
     "perf.fps": "FPS",
     "license.weights": "重み",
     "model.page": "モデルページ",
+    "btn.compare": "2つのモデルを比較",
+    "cmp.empty": "モデルカードをタップ",
+    "cmp.hint": "カードをタップするとスロット{s}に入ります。両方を同じフレームで実行します（タスクが違ってもOK）。",
   },
 };
 

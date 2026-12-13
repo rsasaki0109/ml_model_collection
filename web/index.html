@@ -77,7 +77,7 @@
     </div>
 
     <div class="tuning">
-      <label id="thr-wrap" hidden><span data-i18n="tune.threshold"></span> <input id="thr" type="range" min="0.05" max="0.95" step="0.05"><output id="thr-val" class="mono"></output></label>
+      <div id="thr-list" class="thr-list"></div>
       <label id="blend-wrap" hidden><span data-i18n="tune.overlay"></span> <input id="blend" type="range" min="0" max="1" step="0.05" value="1"></label>
     </div>
 
@@ -85,6 +85,10 @@
   </section>
 
   <aside class="picker">
+    <div class="compare-bar">
+      <button id="compare" class="toggle" aria-pressed="false">⇆ <span data-i18n="btn.compare"></span></button>
+      <div id="slots" class="slots" hidden></div>
+    </div>
     <nav id="tasks" class="tasks" aria-label="Tasks"></nav>
     <div id="models" class="models"></div>
     <label class="file-link"><span data-i18n="btn.openFile"></span>…<input id="onnx-file" type="file" accept=".onnx"></label>
