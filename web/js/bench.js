@@ -109,10 +109,11 @@ export function initBench(ctx) {
   ].join(" · ");
 
   async function renderModels() {
-    ui.models.innerHTML = "";
     const prev = new Set(JSON.parse(localStorage.getItem(`${STORE}-models`) || "null") ?? []);
-    for (const m of ctx.catalog.models) {
-      const s = await ctx.sourceOf(m);
+    const sources = await Promise.all(ctx.catalog.models.map((m) => ctx.sourceOf(m)));
+    ui.models.innerHTML = ""; // build all rows at once, after the (async) source checks
+    for (const [j, m] of ctx.catalog.models.entries()) {
+      const s = sources[j];
       const row = document.createElement("label");
       row.className = "bench-model";
       row.innerHTML = `<input type="checkbox"><span></span><small class="muted"></small>`;
