@@ -8,11 +8,15 @@ import { initBench } from "./bench.js";
 import { depthAt, drawResult } from "./render.js";
 import { quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
-import { cacheUsage, clearCache, exists, fetchModel, isCached, remoteSize } from "./loader.js";
+import {
+  cacheRuntime, cacheUsage, clearCache, exists, fetchModel, isCached, modelCacheStats, offlineState, remoteSize,
+} from "./loader.js";
 
 const ORT_VERSION = "1.31.1";
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 const SAMPLE_VIDEO = "../assets/demo.mp4";
+// files ONNX Runtime Web loads (cached for offline use; the service worker also caches whatever it fetches)
+const RUNTIME_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"];
 const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
   ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
@@ -34,6 +38,8 @@ const ui = {
   results: $("results"), tasks: $("tasks"), models: $("models"), onnxFile: $("onnx-file"),
   compare: $("compare"), slots: $("slots"),
   env: $("env"), clearCache: $("clear-cache"), video: $("video"), openBench: $("open-bench"),
+  offlineChip: $("offline-chip"), install: $("install"), offStatus: $("off-status"), offPrepare: $("off-prepare"),
+  offInstall: $("off-install"), offIos: $("off-ios"),
 };
 const viewCtx = ui.view.getContext("2d");
 
@@ -87,7 +93,8 @@ async function sourceOf(m) {
   if (state.sources[m.name]) return state.sources[m.name];
   let s = { kind: "file" };
   if (m.url) s = { kind: "url", url: m.url };
-  else if (m.site_path && await exists(m.site_path)) s = { kind: "site", url: m.site_path };
+  else if (m.site_path && (await isCached(m.site_path) || await exists(m.site_path))) s = { kind: "site", url: m.site_path };
+  else if (m.site_path && !navigator.onLine) return { kind: "site", url: m.site_path }; // unknown until online: don't remember
   state.sources[m.name] = s;
   return s;
 }
@@ -182,6 +189,12 @@ async function decorateCard(card, m) {
     const c = card.querySelector(".cached");
     c.hidden = false;
     c.textContent = `✓ ${t("badge.cached")}`;
+  } else if (!navigator.onLine) {
+    card.classList.add("unavailable");
+    const h = card.querySelector(".hint");
+    h.hidden = false;
+    h.textContent = t("off.needsNet");
+    return;
   }
   if (!(m.name in state.sizes)) state.sizes[m.name] = await remoteSize(s.url);
   if (state.sizes[m.name]) {
@@ -208,6 +221,7 @@ async function selectModel(m, slot) {
   renderModels();
   const s = await sourceOf(m);
   if (s.kind === "file") { fileSlot = slot; ui.onnxFile.click(); return; }
+  if (!navigator.onLine && !(await isCached(s.url))) { toast(t("off.notSaved", { name: m.display_name }), { error: true }); return; }
   loadModel(m, slot);
 }
 
@@ -647,6 +661,62 @@ async function updateEnv() {
     + (usage != null ? ` · ${(usage / 1e6).toFixed(0)} MB stored` : "");
 }
 
+// --- offline / install (PWA) ------------------------------------------------------
+
+let installPrompt = null;
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+async function updateOffline() {
+  const runtimeUrls = RUNTIME_FILES.map((f) => ORT_BASE + f);
+  const [{ runtime, shell }, models] = await Promise.all([offlineState(runtimeUrls), modelCacheStats()]);
+  const sw = !!navigator.serviceWorker?.controller;
+  const mark = (ok) => (ok ? "✓" : "—");
+  ui.offStatus.textContent = [
+    `${t("off.page")} ${mark(sw && shell)}`,
+    `${t("off.runtime")} ${mark(runtime)}`,
+    t("off.models", { n: models.count, mb: (models.bytes / 1e6).toFixed(0) }),
+  ].join(" · ");
+  ui.offPrepare.disabled = !sw || !navigator.onLine;
+  ui.offPrepare.textContent = t(sw && shell && runtime ? "off.refresh" : "off.prepare");
+  ui.offInstall.hidden = !installPrompt;
+  ui.install.hidden = !installPrompt || standalone();
+  ui.offIos.hidden = !(isIos() && !standalone());
+}
+
+async function prepareOffline() {
+  ui.offPrepare.disabled = true;
+  ui.offStatus.textContent = t("off.preparing");
+  try {
+    await cacheRuntime(RUNTIME_FILES.map((f) => ORT_BASE + f));
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update(); // refreshes the app shell
+    // the page's own files: request them so the service worker stores the current copies
+    const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
+      "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/render.js", "js/runners.js", SAMPLE_VIDEO];
+    await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
+    toast(t("off.done"), { ms: 2500 });
+  } catch (e) {
+    toast(`${t("off.failed")}: ${e.message ?? e}`, { error: true });
+  }
+  updateOffline();
+}
+
+function setOnline() {
+  const on = navigator.onLine;
+  ui.offlineChip.hidden = on;
+  if (state.catalog) renderModels();
+  updateOffline();
+}
+
+async function install() {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  updateOffline();
+}
+
 function applyLang() {
   applyStatic();
   ui.lang.textContent = getLang() === "ja" ? "English" : "日本語";
@@ -667,6 +737,7 @@ function bind() {
   ui.openSettings.onclick = () => {
     for (const r of document.querySelectorAll("input[name=backend]")) r.checked = r.value === state.backend;
     updateEnv();
+    updateOffline();
     ui.settings.showModal();
   };
   for (const r of document.querySelectorAll("input[name=backend]")) {
@@ -680,8 +751,16 @@ function bind() {
   ui.clearCache.onclick = async () => {
     await clearCache();
     updateEnv();
+    updateOffline();
     renderModels();
   };
+  ui.offPrepare.onclick = prepareOffline;
+  ui.install.onclick = install;
+  ui.offInstall.onclick = install;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; updateOffline(); });
+  window.addEventListener("appinstalled", () => { installPrompt = null; updateOffline(); toast(t("off.installed"), { ms: 2500 }); });
+  window.addEventListener("online", () => { setOnline(); toast(t("off.backOnline"), { ms: 2000 }); });
+  window.addEventListener("offline", () => { setOnline(); toast(t("off.nowOffline"), { ms: 3500 }); });
   ui.start.onclick = () => state.selected[0] && selectModel(state.selected[0], 0);
   ui.compare.onclick = () => setCompare(!state.compare);
   ui.onnxFile.onchange = async () => {
@@ -763,6 +842,7 @@ async function main() {
   renderModels();
   applyLang();
   updateEnv();
+  setOnline();
   bench = initBench({
     catalog: state.catalog, classnames: state.classnames, loadOrt, sourceOf, threads,
     ortVersion: ORT_VERSION, sampleUrl: SAMPLE_VIDEO,

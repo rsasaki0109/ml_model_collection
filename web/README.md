@@ -32,6 +32,17 @@ two slots may be different tasks (e.g. detection vs. pose). The pair is kept in
 the URL, so `#model=dfine_n&vs=yolox_s` is a shareable link; for automated checks,
 slot B's result is exposed as `window.mlmcLastB` next to `window.mlmcLast`.
 
+**Install / offline (PWA):** the page is installable (Chrome / Edge / Android: the 📲
+button or *Install app* in Settings; iPhone / iPad: Share → *Add to Home Screen*) and
+works without a network. The service worker (`coi-sw.js`) caches the app shell
+network-first (an online visit always gets the current version, with a 4 s fallback to
+the cached copy on a slow network) and the ONNX Runtime files cache-first (their CDN
+URLs are versioned); models stay in the browser's model cache once run, as before.
+Settings → *App & offline* shows what is stored and *Make available offline* stores
+the runtime and the page up front. Offline, models that were never downloaded are
+greyed out. Without a service worker (plain `http://<LAN-IP>`, `?coi=0`) there is no
+offline mode.
+
 **Benchmark this device:** *⏱ Benchmark* (or open `…/web/#bench`) runs the chosen
 models on one fixed frame of the sample video (1280×720, t = 1 s), on WebAssembly
 and/or WebGPU, and reports for each: ms per frame (pre-processing + inference +
@@ -133,7 +144,8 @@ WebAssembly kernels). Other tasks need ports of more involved post-processing
 ```text
 web/
 ├── index.html, style.css
-├── coi-sw.js            service worker adding COOP/COEP (multi-threaded WASM on static hosting; ?coi=0 disables)
+├── coi-sw.js            service worker: COOP/COEP (multi-threaded WASM on static hosting; ?coi=0 disables) + offline cache
+├── manifest.webmanifest, icons/   PWA manifest and app icons
 ├── catalog.json         generated from model.yaml (tools/build_web_catalog.py)
 ├── data/                ImageNet class names (copied by the generator)
 └── js/

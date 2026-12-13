@@ -7,6 +7,12 @@
 <title>ml_model_collection — run the models in your browser</title>
 <meta name="description" content="Run the collection's ONNX models on your own phone or PC with ONNX Runtime Web (WebAssembly / WebGPU). Nothing is uploaded.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ML models">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="style.css">
 <script>
   // Register the cross-origin-isolation service worker (multi-threaded WASM), reload once.
@@ -28,6 +34,8 @@
     <span class="logo">🧪</span><span><b>ml_model_collection</b><small data-i18n="tagline"></small></span>
   </a>
   <div class="top-actions">
+    <span id="offline-chip" class="offline-chip" hidden data-i18n="off.chip"></span>
+    <button id="install" class="pill-btn" hidden data-i18n-title="off.install"><span aria-hidden="true">📲</span></button>
     <button id="open-bench" class="pill-btn" data-i18n-title="bench.title"><span aria-hidden="true">⏱</span> <span data-i18n="bench.short"></span></button>
     <button id="lang" class="pill-btn" aria-label="Language">日本語</button>
     <button id="open-settings" class="icon-btn" data-i18n-title="btn.settings">⚙︎</button>
@@ -103,6 +111,16 @@
       <legend data-i18n="set.backend"></legend>
       <label><input type="radio" name="backend" value="wasm"> <span data-i18n="set.wasm"></span></label>
       <label><input type="radio" name="backend" value="webgpu"> <span data-i18n="set.webgpu"></span> <small id="no-webgpu" class="muted"></small></label>
+    </fieldset>
+    <fieldset>
+      <legend data-i18n="set.offline"></legend>
+      <p class="muted small" data-i18n="off.intro"></p>
+      <p id="off-status" class="mono small"></p>
+      <div class="bench-row">
+        <button type="button" id="off-prepare" data-i18n="off.prepare"></button>
+        <button type="button" id="off-install" class="install-btn" hidden data-i18n="off.install"></button>
+      </div>
+      <p id="off-ios" class="muted small" hidden data-i18n="off.ios"></p>
     </fieldset>
     <fieldset>
       <legend data-i18n="set.storage"></legend>
