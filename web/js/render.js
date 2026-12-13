@@ -58,6 +58,17 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
       ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
       label(ctx, `${d.label} ${d.score.toFixed(2)}`, x1, y1, c, fs);
     }
+  } else if (res.kind === "classes") {
+    // tools/mlmc/classification.py render: top classes as a panel over the frame.
+    const lines = res.items.slice(0, 3).map((c) => `${c.name.slice(0, 28)}  ${(100 * c.score).toFixed(0)}%`);
+    ctx.font = `600 ${fs * 1.3}px system-ui, sans-serif`;
+    const lh = fs * 1.8, w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + fs * 1.6;
+    ctx.fillStyle = "rgba(0,0,0,.6)";
+    ctx.fillRect(fs * 0.6, fs * 0.6, w, lh * lines.length + fs * 0.6);
+    lines.forEach((l, i) => {
+      ctx.fillStyle = i ? "#fff" : "#7dff8a";
+      ctx.fillText(l, fs * 1.4, fs * 0.6 + lh * (i + 1) - fs * 0.35);
+    });
   } else if (res.kind === "faces") {
     for (const f of res.items) {
       const [x1, y1, x2, y2] = f.box;
@@ -123,25 +134,4 @@ export function depthAt(res, x, y, W, H) {
   const i = Math.min(res.h - 1, Math.floor(y * res.h / H)) * res.w + Math.min(res.w - 1, Math.floor(x * res.w / W));
   const d = res.values[i];
   return Number.isFinite(d) ? d : null;
-}
-
-/** Short text summary for the side panel. */
-export function summarize(res) {
-  switch (res.kind) {
-    case "classes": return res.items.map((c) => ({ text: c.name, score: c.score }));
-    case "boxes": {
-      const n = {};
-      for (const d of res.items) n[d.label] = (n[d.label] || 0) + 1;
-      return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ text: `${k} × ${v}` }));
-    }
-    case "faces": return [{ text: `${res.items.length} face(s)` }];
-    case "poses": return [{ text: `${res.items.length} person(s)` }];
-    case "depth": {
-      if (!res.metric) return [{ text: "relative depth (bright = near)" }];
-      const med = quantile(res.values.filter(Number.isFinite), 0.5);
-      return [{ text: `metric depth, median ${med.toFixed(2)} m — tap the image to read a value` }];
-    }
-    case "alpha": return [{ text: "foreground kept, background replaced" }];
-    default: return [];
-  }
 }

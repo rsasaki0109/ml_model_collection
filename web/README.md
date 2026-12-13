@@ -20,7 +20,9 @@ Nothing is uploaded: images and camera frames stay on the device.
   SHA-256-checked. Use the GitHub Pages site, or an https tunnel, on the phone.
 
 Inputs: the sample video (`assets/demo.mp4`), the camera (front / back), or a
-photo / video from the device. Backends: **WebAssembly** (CPU, SIMD,
+photo / video from the device. Tap a model card to download (size shown first)
+and run it; adjust the score threshold live, save the annotated frame, or go
+full screen. The UI is in English or Japanese (button at the top). Backends: **WebAssembly** (CPU, SIMD,
 multi-threaded) everywhere; **WebGPU** where the browser supports it.
 
 ## Models
@@ -115,6 +117,7 @@ web/
 ├── data/                ImageNet class names (copied by the generator)
 └── js/
     ├── app.js           UI, inputs, model loading, inference loop
+    ├── i18n.js          UI strings (English / Japanese, follows the browser language)
     ├── loader.js        download with progress, SHA-256 check, Cache Storage
     ├── runners.js       JS ports of the Python pre/post-processing
     ├── render.js        drawing (boxes, faces, skeletons, depth, alpha)
