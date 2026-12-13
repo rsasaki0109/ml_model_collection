@@ -10,7 +10,7 @@
 
 import { createRunner } from "./runners.js";
 import { t } from "./i18n.js";
-import { fetchExtras, fetchModel, modelCached, modelSize } from "./loader.js";
+import { externalData, fetchExtras, fetchModel, modelCached, modelSize } from "./loader.js";
 
 const WARMUP = 2;
 const MAX_RUNS = 10;
@@ -206,9 +206,9 @@ export function initBench(ctx) {
     return lines.join("\n") + "\n";
   }
 
-  async function createSession(bytes, backend) {
+  async function createSession(bytes, backend, ext) {
     const ort = await ctx.loadOrt();
-    const opts = { executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all", logSeverityLevel: 3 };
+    const opts = { executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all", logSeverityLevel: 3, externalData: ext };
     const session = await ort.InferenceSession.create(bytes, opts);
     return { ort, session, used: backend === "webgpu" ? "WebGPU" : `WASM×${ctx.threads()}` };
   }
@@ -220,16 +220,16 @@ export function initBench(ctx) {
       if (!warmed.has(backend)) {
         // the first session on a backend also initialises the runtime (WASM
         // compile, GPU device): do it once untimed so "load" is the model's own
-        (await createSession(bytes, backend)).session.release?.();
+        (await createSession(bytes, backend, externalData(extras, m.file))).session.release?.();
         warmed.add(backend);
       }
       const t0 = performance.now();
-      const s = await createSession(bytes, backend);
+      const s = await createSession(bytes, backend, externalData(extras, m.file));
       session = s.session;
       row.load = performance.now() - t0;
       row.used = s.used;
       const runner = createRunner(s.ort, session, m, { labels: ctx.catalog.labels, classnames: ctx.classnames });
-      if (m.extra_files) await runner.init({ files: extras, createSession: async (b) => (await createSession(b, backend)).session });
+      if (m.extra_files) await runner.init({ files: extras, createSession: async (b, name) => (await createSession(b, backend, externalData(extras, name))).session });
       release = () => runner.release?.();
       const W = frame.width, H = frame.height;
       for (let i = 0; i < WARMUP; i++) {

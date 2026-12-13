@@ -6,6 +6,7 @@
 The browser tests (tests/web/parity.spec.mjs) run the same models on the same
 image (fixtures/frame.png; OCR: fixtures/ocr_text.png) in ONNX Runtime Web and
 compare with these files.
+SAM 2 models are prompted with the points in PROMPTS (masks run-length encoded).
 Depth / alpha maps are sampled on a 64 x 36 grid (nearest), as the test does.
 Needs onnxruntime and opencv-python; regenerate when a runner or the fixture
 changes.
@@ -25,10 +26,32 @@ sys.path.insert(0, str(ROOT))
 from tools.mlmc.catalog import get_model  # noqa: E402
 
 MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
-          "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny"]
+          "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny"]
 # fixture per model (default frame.png); ocr_text.png: rendered English / Japanese lines
 FIXTURES = {"ppocrv5_mobile_en": "ocr_text.png", "ppocrv6_small": "ocr_text.png", "ppocrv6_tiny": "ocr_text.png"}
+# promptable segmentation: point prompts [x, y, label] on frame.png, one object per case
+# (the van; the worker in the orange vest, the cart excluded)
+PROMPTS = [[[640, 300, 1]], [[245, 360, 1], [245, 430, 1], [150, 420, 0]]]
 GRID = (64, 36)
+
+
+def rle(mask: np.ndarray) -> list:
+    """Run lengths of the row-major mask, starting with a run of 0s."""
+    flat = mask.ravel().astype(np.int8)
+    change = np.flatnonzero(np.diff(flat)) + 1
+    bounds = np.concatenate([[0], change, [flat.size]])
+    runs = np.diff(bounds).tolist()
+    return runs if flat[0] == 0 else [0] + runs
+
+
+def prompted(runner, frame) -> dict:
+    cases = []
+    for pts in PROMPTS:
+        res = runner.segment(frame, points=[p[:2] for p in pts], labels=[p[2] for p in pts])
+        m = res.masks[0]
+        cases.append({"points": pts, "score": round(float(res.scores[0]), 4),
+                      "area": round(float(m.mean()), 5), "w": m.shape[1], "h": m.shape[0], "rle": rle(m)})
+    return {"kind": "mask", "cases": cases}
 
 
 def grid(values: np.ndarray) -> list:
@@ -70,7 +93,8 @@ def main() -> None:
         fixture = FIXTURES.get(name, "frame.png")
         frame = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))
         runner = get_model(name).load_runner(provider="cpu")
-        data = {"model": name, "image": f"fixtures/{fixture}", "result": to_json(runner(frame))}
+        result = prompted(runner, frame) if hasattr(runner, "segment") else to_json(runner(frame))
+        data = {"model": name, "image": f"fixtures/{fixture}", "result": result}
         (out_dir / f"{name}.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
         print(f"[{name}] {data['result']['kind']} -> golden/{name}.json")
 

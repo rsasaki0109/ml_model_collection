@@ -5,7 +5,7 @@ import { test, expect } from "@playwright/test";
 import { fixture, runOnFixture, watchErrors } from "./helpers.mjs";
 
 const MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
-  "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny"];
+  "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny"];
 const MIN_IOU = 0.99;       // matched boxes (measured: 1.000 for these models)
 const MAX_DSCORE = 0.01;    // matched scores (measured: <= 0.001)
 const MAX_KPT_PX = 3;       // mean keypoint distance, confident keypoints
@@ -13,6 +13,16 @@ const MIN_CORR = 0.999;     // dense maps (measured: RVM identical)
 const OCR_MIN_IOU = 0.9;    // text-line boxes (measured: within 1-2 px)
 const OCR_SURE = 0.9;       // lines the reference reads with this confidence must read the same
 const OCR_DSCORE = 0.05;    // recognition confidence (measured: <= 0.04)
+const MASK_MIN_IOU = 0.98;  // SAM 2 masks from the same point prompts
+const MASK_DSCORE = 0.02;   // SAM 2 predicted IoU
+
+/** Run lengths (starting with 0s) -> 0/1 array. */
+function unrle(runs) {
+  const n = runs.reduce((s, v) => s + v, 0), out = new Uint8Array(n);
+  let o = 0;
+  runs.forEach((r, i) => { if (i % 2) out.fill(1, o, o + r); o += r; });
+  return out;
+}
 
 const golden = (m) => JSON.parse(fs.readFileSync(new URL(`./golden/${m}.json`, import.meta.url), "utf8"));
 
@@ -54,7 +64,24 @@ for (const model of MODELS) {
     const got = await runOnFixture(page, model, fixture(g.image.replace("fixtures/", "")));
     expect(got.kind).toBe(ref.kind);
 
-    if (ref.kind === "text") {
+    if (ref.kind === "mask") {
+      for (const c of ref.cases) {
+        const r = await page.evaluate(async (pts) => {
+          const m = await window.mlmcPrompt(pts);
+          const runs = [];
+          let cur = 0, n = 0;
+          for (const v of m.mask) { if (v !== cur) { runs.push(n); cur = v; n = 0; } n++; }
+          runs.push(n);
+          return { w: m.w, h: m.h, score: m.score, runs };
+        }, c.points);
+        expect([r.w, r.h], "mask size").toEqual([c.w, c.h]);
+        const a = unrle(c.rle), b = unrle(r.runs);
+        let inter = 0, uni = 0;
+        for (let i = 0; i < a.length; i++) { inter += a[i] & b[i]; uni += a[i] | b[i]; }
+        expect(inter / uni, `mask IoU for ${JSON.stringify(c.points)}`).toBeGreaterThanOrEqual(MASK_MIN_IOU);
+        expect(Math.abs(r.score - c.score), "predicted IoU").toBeLessThanOrEqual(MASK_DSCORE);
+      }
+    } else if (ref.kind === "text") {
       const bbox = (poly) => [Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])),
         Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1]))];
       expect(got.items.map((i) => i.text).length, "number of text lines").toBe(ref.items.length);

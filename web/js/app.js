@@ -9,7 +9,7 @@ import { depthAt, drawResult } from "./render.js";
 import { quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
-  cacheRuntime, cacheUsage, clearCache, exists, fetchExtras, fetchModel, isCached, modelCacheStats, modelCached, modelSize,
+  cacheRuntime, cacheUsage, clearCache, exists, externalData, fetchExtras, fetchModel, isCached, modelCacheStats, modelCached, modelSize,
   offlineState,
 } from "./loader.js";
 
@@ -22,6 +22,7 @@ const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
   ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
   ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"], ["ocr", "🔤"],
+  ["segmentation", "👆"],
 ];
 const DEFAULT_MODELS = ["dfine_n", "mobilenetv4_conv_small", "yunet_n"];
 const SLOT_NAMES = ["A", "B"];
@@ -61,6 +62,7 @@ const state = {
   sources: {},                     // model name -> {kind, url}
   sizes: {},                       // model name -> bytes | null
   backend: localStorage.getItem("mlmc-backend") || "wasm",
+  samLabel: 1,                     // promptable segmentation: label of the next tap (1 include, 0 exclude)
 };
 
 const byName = (n) => state.catalog.models.find((m) => m.name === n);
@@ -255,9 +257,10 @@ async function loadOrt() {
   return ort;
 }
 
-async function createSession(bytes) {
+/** ``externalData``: [{path, data}] for graphs whose weights are in a separate file (SAM 2). */
+async function createSession(bytes, ext) {
   const ort = await loadOrt();
-  const opts = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all", logSeverityLevel: 3 });
+  const opts = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all", logSeverityLevel: 3, externalData: ext });
   if (state.backend === "webgpu" && "gpu" in navigator) {
     try {
       return { session: await ort.InferenceSession.create(bytes, opts(["webgpu", "wasm"])), used: "WebGPU" };
@@ -294,15 +297,14 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
         onStatus: (st) => showLoading(`${t(titles[st])} — ${tag}`),
       });
     }
+    const files = m.extra_files ? await fetchExtras(m, {
+      onProgress: (name, got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total),
+    }) : {};
     showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
-    const { session, used } = await createSession(bytes);
+    const { session, used } = await createSession(bytes, fileBytes ? undefined : externalData(files, m.file));
     const runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
     if (m.extra_files) {
-      const files = await fetchExtras(m, {
-        onProgress: (name, got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total),
-      });
-      showLoading(`${t("load.session")} — ${tag}`, 1, 1);
-      await runner.init({ files, createSession: async (b) => (await createSession(b)).session });
+      await runner.init({ files, createSession: async (b, name) => (await createSession(b, externalData(files, name))).session });
     }
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
@@ -481,7 +483,7 @@ function redraw() {
     viewCtx.translate(ox, oy);
     viewCtx.drawImage(frame, 0, 0);
     if (slot.out) {
-      drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, { blend: Number(ui.blend.value) });
+      drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, { blend: Number(ui.blend.value), hint: t("sam.hint") });
     } else if (state.compare) {
       viewCtx.fillStyle = "rgba(5,7,12,.6)";
       viewCtx.fillRect(0, 0, W, H);
@@ -528,6 +530,7 @@ async function step(el, W, H) {
     }
   }
   state.last = { W, H, frame, layout };
+  ui.view.classList.toggle("promptable", promptSlots().length > 0);
   redraw();
   if (!slots.length) { ui.hudPerf.hidden = true; return; }
   window.mlmcLast = state.slots[0].out?.result; // for automated checks (see web/README.md)
@@ -600,6 +603,43 @@ function resultNodes(res) {
       nodes.push(list, copy);
       break;
     }
+    case "mask": {
+      // no prompt yet: the hint is drawn on the image
+      if (res.points.length && !res.area) tag(t("sam.empty"));
+      if (res.area) {
+        tag(t("sam.score", { s: res.score.toFixed(2) }));
+        tag(t("sam.area", { a: (100 * res.area).toFixed(res.area < 0.01 ? 2 : 1) }));
+      }
+      const bar = document.createElement("div");
+      bar.className = "sam-bar";
+      const btn = (text, onclick, cls = "") => {
+        const b = document.createElement("button");
+        b.textContent = text;
+        b.className = cls;
+        b.onclick = onclick;
+        bar.append(b);
+        return b;
+      };
+      const mode = document.createElement("div");
+      mode.className = "sam-mode";
+      for (const [label, key] of [[1, "sam.include"], [0, "sam.exclude"]]) {
+        const b = document.createElement("button");
+        b.textContent = t(key);
+        b.dataset.label = label;
+        b.classList.toggle("active", state.samLabel === label);
+        b.onclick = () => { state.samLabel = label; showResults(); };
+        mode.append(b);
+      }
+      bar.append(mode);
+      btn(t("sam.undo"), () => editPrompts((r) => r.undo())).disabled = !res.points.length;
+      btn(t("sam.clear"), () => editPrompts((r) => r.clear())).disabled = !res.points.length;
+      btn(t("sam.save"), () => saveCutout(res), "primary").disabled = !res.area;
+      const tip = document.createElement("p");
+      tip.className = "sam-tip muted";
+      tip.textContent = t("sam.tip");
+      nodes.push(bar, tip);
+      break;
+    }
     default:
   }
   return nodes;
@@ -629,8 +669,84 @@ function showResults() {
 async function processImage() {
   if (state.source !== "image" || state.busy || !state.image) return;
   state.busy = true;
-  await step(state.image, state.image.naturalWidth, state.image.naturalHeight);
-  state.busy = false;
+  const slow = setTimeout(() => ui.viewer.classList.add("working"), 300);
+  try {
+    await step(state.image, state.image.naturalWidth, state.image.naturalHeight);
+  } finally {
+    clearTimeout(slow);
+    ui.viewer.classList.remove("working");
+    state.busy = false;
+  }
+}
+
+// --- promptable segmentation (sam.js): taps become prompts ---------------------------------
+
+const promptSlots = () => loadedSlots().filter((i) => state.slots[i].runner.addPoint);
+
+/** Apply ``edit(runner)`` to every promptable slot and re-run their decoders on the shown frame. */
+async function editPrompts(edit) {
+  const slots = promptSlots();
+  if (!slots.length) return false;
+  for (const i of slots) edit(state.slots[i].runner);
+  while (state.busy) await new Promise((r) => setTimeout(r, 30)); // an encode in progress
+  state.busy = true;
+  try {
+    for (const i of slots) state.slots[i].out = await state.slots[i].runner.decode();
+  } catch (e) {
+    console.error(e);
+    toast(t("err.infer", { msg: e.message ?? e }), { error: true });
+  } finally {
+    state.busy = false;
+  }
+  window.mlmcLast = state.slots[0].out?.result;
+  window.mlmcLastB = state.slots[1].out?.result;
+  redraw();
+  showResults();
+  if (!state.compare && state.slots[0].out) ui.hudPerf.textContent = `${state.slots[0].out.ms.infer.toFixed(0)} ms`;
+  return true;
+}
+
+// for automated checks: replace the prompts with [[x, y, label], ...] (frame pixels)
+window.mlmcPrompt = async (points) => {
+  const { W, H } = state.last;
+  await editPrompts((r) => { r.clear(); for (const [x, y, l] of points) r.addPoint(x / W, y / H, l); });
+  return window.mlmcLast;
+};
+
+/** A tap at frame pixel (x, y): pause a video on that frame and add a prompt. */
+function promptAt(x, y, label) {
+  if (!promptSlots().length || !state.last) return false;
+  if (state.source && state.source !== "image" && !state.paused) setPaused(true);
+  const { W, H } = state.last;
+  editPrompts((r) => r.addPoint(x / W, y / H, label));
+  return true;
+}
+
+/** The masked object as a transparent PNG, cropped to its box. */
+function saveCutout(res) {
+  if (!res.mask || !res.box || !state.last) return;
+  const { W, H, frame } = state.last;
+  const [x1, y1, x2, y2] = res.box.map(Math.round);
+  const w = Math.max(1, x2 - x1), h = Math.max(1, y2 - y1);
+  const m = document.createElement("canvas");
+  m.width = res.w; m.height = res.h;
+  const mc = m.getContext("2d"), img = mc.createImageData(res.w, res.h);
+  for (let i = 0; i < res.mask.length; i++) img.data[4 * i + 3] = res.mask[i] ? 255 : 0;
+  mc.putImageData(img, 0, 0);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.drawImage(frame, x1, y1, w, h, 0, 0, w, h);
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(m, 0, 0, res.w, res.h, -x1, -y1, W, H);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `mlmc-cutout-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
 }
 
 async function loop() {
@@ -723,7 +839,7 @@ async function prepareOffline() {
     await reg?.update(); // refreshes the app shell
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
-      "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js",
+      "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
       SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
@@ -823,8 +939,13 @@ function bind() {
     }
   });
   ui.blend.oninput = redraw;
+  ui.view.oncontextmenu = (e) => {
+    const h = hitTest(e);
+    if (h && promptAt(h.x, h.y, 0)) e.preventDefault();
+  };
   ui.view.onclick = (e) => {
     const h = hitTest(e);
+    if (h && promptAt(h.x, h.y, e.shiftKey || e.altKey ? 0 : state.samLabel)) return;
     const out = h && state.slots[h.slot].out;
     if (!out) return;
     const d = depthAt(out.result, h.x, h.y, state.last.W, state.last.H);

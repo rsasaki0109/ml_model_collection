@@ -324,6 +324,92 @@
    "page": "object_detection/yolox_s"
   },
   {
+   "name": "edgetam",
+   "display_name": "EdgeTAM",
+   "task": "segmentation",
+   "summary": "Meta EdgeTAM: on-device SAM 2 variant. Tap an object to cut it out; tap again to add, or exclude (right-click / − mode), parts.",
+   "runner": "sam2",
+   "settings": {},
+   "input_shape": [
+    1,
+    3,
+    1024,
+    1024
+   ],
+   "file": "vision_encoder.onnx",
+   "url": "https://huggingface.co/onnx-community/EdgeTAM-ONNX/resolve/9c77c7bff7fd0f3079585fa17af7f730ddc531ed/onnx/vision_encoder.onnx",
+   "sha256": "ed068218eba96760fe02d04ce899c449660ac813a088d80ed7f42c8bb01e7cec",
+   "site_path": null,
+   "fetch": "download_files",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/facebookresearch/EdgeTAM",
+   "page": "segmentation/edgetam",
+   "extra_files": [
+    {
+     "name": "vision_encoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/EdgeTAM-ONNX/resolve/9c77c7bff7fd0f3079585fa17af7f730ddc531ed/onnx/vision_encoder.onnx_data",
+     "sha256": "21e75dba7077dfcb53e8c9a6e99977156f2240ff3f1f9cddc43d66aa1ecb528e"
+    },
+    {
+     "name": "prompt_encoder_mask_decoder.onnx",
+     "url": "https://huggingface.co/onnx-community/EdgeTAM-ONNX/resolve/9c77c7bff7fd0f3079585fa17af7f730ddc531ed/onnx/prompt_encoder_mask_decoder.onnx",
+     "sha256": "d3668299ec3edf70fbb139ec642b54bf3d4be453fd1b688a6b5938e0856fe546"
+    },
+    {
+     "name": "prompt_encoder_mask_decoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/EdgeTAM-ONNX/resolve/9c77c7bff7fd0f3079585fa17af7f730ddc531ed/onnx/prompt_encoder_mask_decoder.onnx_data",
+     "sha256": "dfa2125e30d08d388732f20c18fb63ab0f0f590cd270eb307f0c2b65919d1be8"
+    }
+   ]
+  },
+  {
+   "name": "sam21_hiera_tiny",
+   "display_name": "SAM2.1-Hiera-T",
+   "task": "segmentation",
+   "summary": "Meta SAM 2.1 (Hiera-Tiny, 38.9M). Tap an object to cut it out; more accurate than EdgeTAM, about 5× slower to encode an image.",
+   "runner": "sam2",
+   "settings": {},
+   "input_shape": [
+    1,
+    3,
+    1024,
+    1024
+   ],
+   "file": "vision_encoder.onnx",
+   "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/814a066640debee5a91e70aa401fb8e17e030503/onnx/vision_encoder.onnx",
+   "sha256": "4f30aacd3aaefbca81a0b7fe4c1fc96345570ea0a6f80ced599493d1b3be2e8c",
+   "site_path": null,
+   "fetch": "download_files",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/facebookresearch/sam2",
+   "page": "segmentation/sam21_hiera_tiny",
+   "extra_files": [
+    {
+     "name": "vision_encoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/814a066640debee5a91e70aa401fb8e17e030503/onnx/vision_encoder.onnx_data",
+     "sha256": "e83df9866a5afe68ea7f0f721f18f65137fc3acbf0da1c74e946d363e09c69cc"
+    },
+    {
+     "name": "prompt_encoder_mask_decoder.onnx",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/814a066640debee5a91e70aa401fb8e17e030503/onnx/prompt_encoder_mask_decoder.onnx",
+     "sha256": "874414704c5d686db7d206a35f6e15d26563d50c8c4468fccc6739bd7e491dcf"
+    },
+    {
+     "name": "prompt_encoder_mask_decoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/814a066640debee5a91e70aa401fb8e17e030503/onnx/prompt_encoder_mask_decoder.onnx_data",
+     "sha256": "e9874d900dd4134ed60eab1e97910327c2419e0b2954485d8fd6e7f1a1470f47"
+    }
+   ]
+  },
+  {
    "name": "depth_anything_v2_small",
    "display_name": "Depth-Anything-V2-S",
    "task": "depth_estimation",

@@ -187,3 +187,9 @@ export async function fetchExtras(m, { onProgress = null, onStatus = null } = {}
   }
   return out;
 }
+
+/** ORT ``externalData`` for the graph ``name`` if its weights are in ``<name>_data`` among ``files``. */
+export function externalData(files, name) {
+  const data = files?.[`${name}_data`];
+  return data ? [{ path: `${name}_data`, data }] : undefined;
+}

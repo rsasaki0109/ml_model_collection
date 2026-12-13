@@ -104,3 +104,42 @@ test("OCR lists the text lines and copies them", async ({ page, context }) => {
   expect(text).toContain("Slanted text 45 km/h");
   expect(errors).toEqual([]);
 });
+
+/** Click frame pixel (x, y) of the viewer canvas (object-fit: contain). */
+async function tapFrame(page, x, y, W, H, opts = {}) {
+  const r = await page.locator("#view").boundingBox();
+  const k = Math.min(r.width / W, r.height / H);
+  await page.mouse.click(r.x + (r.width - W * k) / 2 + x * k, r.y + (r.height - H * k) / 2 + y * k, opts);
+}
+
+test("tap to cut out: points, exclude, undo, PNG", async ({ page }, info) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=edgetam");
+  await page.setInputFiles("#media-file", FIXTURE);
+  await page.click(".model-card.active");
+  await waitForApp(page, () => window.mlmcLast?.kind === "mask", 150_000);
+  await expect(page.locator("#results .sam-bar")).toBeVisible();
+  await tapFrame(page, 245, 360, 1280, 720); // the worker in the orange vest
+  await waitForApp(page, () => window.mlmcLast?.points.length === 1 && window.mlmcLast.area > 0);
+  await tapFrame(page, 245, 430, 1280, 720);
+  await waitForApp(page, () => window.mlmcLast?.points.length === 2);
+  // exclude the cart: right-click on desktop, the − mode on touch screens
+  if (info.project.name === "mobile") {
+    await page.click("#results .sam-mode button[data-label='0']");
+    await tapFrame(page, 150, 420, 1280, 720);
+  } else {
+    await tapFrame(page, 150, 420, 1280, 720, { button: "right" });
+  }
+  await waitForApp(page, () => window.mlmcLast?.points.length === 3);
+  const r = await page.evaluate(() => ({ labels: window.mlmcLast.points.map((p) => p.label), area: window.mlmcLast.area, box: window.mlmcLast.box }));
+  expect(r.labels).toEqual([1, 1, 0]);
+  expect(r.area).toBeGreaterThan(0.003);
+  expect(r.area).toBeLessThan(0.01);
+  expect(r.box[0]).toBeGreaterThan(190); // the cart (x < 190) is not in the mask
+  if (process.env.MLMC_SHOTS) await page.screenshot({ path: `${process.env.MLMC_SHOTS}/sam-${info.project.name}.png`, fullPage: true });
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#results .sam-bar button.primary")]);
+  expect(download.suggestedFilename()).toMatch(/^mlmc-cutout-\d+\.png$/);
+  await page.click("#results .sam-bar button:has-text('Undo'), #results .sam-bar button:has-text('元に戻す')");
+  await waitForApp(page, () => window.mlmcLast?.points.length === 2);
+  expect(errors).toEqual([]);
+});
