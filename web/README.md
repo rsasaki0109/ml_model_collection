@@ -107,15 +107,23 @@ on one 1280×720 frame of `assets/demo.mp4`, WebAssembly backend in Chromium:
 | Model | Python vs browser |
 |---|---|
 | MobileNetV4-Conv-S, RepViT-M1.1 | same top-5 classes, probabilities within 0.001 (PIL-compatible bicubic resize in JS) |
-| D-FINE-N / D-FINE-S / RT-DETR-R18 / YOLOX-S | same detections, mean box IoU ≥ 0.994, mean score difference ≤ 0.003 |
-| YOLO26n-pose | same 4 persons, box IoU 0.998 |
+| YOLOX-S | same 8 detections, box IoU 1.000, score difference < 0.001 (OpenCV-compatible bilinear letterbox in JS) |
+| YOLO26n-pose | same 4 persons, box IoU 1.000, score difference < 0.001 |
+| D-FINE-N / D-FINE-S / RT-DETR-R18 | same detections, box IoU ≥ 0.995, score difference ≤ 0.005 (served copy has float64 parts cast to float32) |
 | YuNet-n | same 2 faces, IoU 1.000 |
 | Depth-Anything-V2-S | correlation 0.9999, mean relative difference 0.5 % |
 | MoGe-2-S (512 px input) | correlation 0.9997, median relative difference 0.9 % of metric depth |
 | RVM-MobileNetV3 | alpha identical (max difference 1e-8) |
 
-Remaining differences come from resampling: except for the timm-style
-classifiers, frames are resized by the browser's canvas rather than OpenCV.
+Resizing follows the Python runners: PIL-compatible bicubic for the timm-style
+classifiers, OpenCV-compatible `INTER_LINEAR` (fixed-point weights) for the
+letterbox and plain-resize detectors; the canvas's own filters are antialiased and
+moved YOLO26n-pose scores by up to 0.07. The depth runners (and YuNet / RVM above
+their 1280 px cap) still resize with the canvas.
+
+These checks run in CI for the models a browser can fetch without an export
+(YuNet-n, MobileNetV4-Conv-S, YOLOX-S, YOLO26n-pose, RVM-MobileNetV3), together with
+end-to-end UI tests: see [`tests/web/`](../tests/web/README.md).
 Dynamic-shape graphs are capped for responsiveness (`max_side` in
 `tools/build_web_catalog.py`: YuNet and RVM 1280 px, MoGe-2 512 px). Timing in
 the page is your device's end-to-end time, not a benchmark record — those come

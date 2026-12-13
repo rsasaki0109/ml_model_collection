@@ -10,7 +10,7 @@
 //   alpha     {kind: "alpha", values: Float32Array, w, h}
 
 import {
-  cropImage, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
+  cropImage, cv2ResizeLinear, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
 } from "./imgproc.js";
 
 const IMAGENET_MEAN = [0.485, 0.456, 0.406];
@@ -87,9 +87,11 @@ class TimmClassifier extends Runner {
 
 /** tools/mlmc/detectors/hf_detr.py: plain resize to S x S, RGB [0, 1]; sigmoid, top-300 over (query, class). */
 class HfDetr extends Runner {
-  preprocess(src) {
+  preprocess(src, W, H) {
     const S = this.model.input_shape[2];
-    const x = toCHW(resample(src, S, S));
+    // cv2.resize(frame, (S, S)): INTER_LINEAR, as tools/mlmc/detectors/hf_detr.py
+    const img = cv2ResizeLinear(pixels(src, W, H), S, S, { width: S, height: S, data: new Uint8ClampedArray(S * S * 4) });
+    const x = toCHW(img);
     return { feeds: { [this.inputName]: this.tensor(x, [1, 3, S, S]) } };
   }
 

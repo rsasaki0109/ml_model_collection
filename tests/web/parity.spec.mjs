@@ -1,0 +1,80 @@
+// The JavaScript runners must reproduce the Python runners: same detections,
+// same classes, same masks, on the same image (golden files: make_golden.py).
+import fs from "node:fs";
+import { test, expect } from "@playwright/test";
+import { runOnFixture, watchErrors } from "./helpers.mjs";
+
+const MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3"];
+const MIN_IOU = 0.99;       // matched boxes (measured: 1.000 for these models)
+const MAX_DSCORE = 0.01;    // matched scores (measured: <= 0.001)
+const MAX_KPT_PX = 3;       // mean keypoint distance, confident keypoints
+const MIN_CORR = 0.999;     // dense maps (measured: RVM identical)
+
+const golden = (m) => JSON.parse(fs.readFileSync(new URL(`./golden/${m}.json`, import.meta.url), "utf8")).result;
+
+function iou(a, b) {
+  const w = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+  const h = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const i = w * h;
+  return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i);
+}
+
+function corr(x, y) {
+  const n = x.length;
+  const mx = x.reduce((s, v) => s + v, 0) / n, my = y.reduce((s, v) => s + v, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; }
+  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : (sxx === syy ? 1 : 0);
+}
+
+/** Each reference item matched to the unused JS item of the same label with the highest IoU. */
+function matchItems(ref, got) {
+  const used = new Set();
+  return ref.map((r) => {
+    let best = -1, bi = -1;
+    got.forEach((g, i) => {
+      if (used.has(i) || (r.label !== undefined && g.label !== r.label)) return;
+      const v = iou(r.box, g.box);
+      if (v > best) { best = v; bi = i; }
+    });
+    used.add(bi);
+    return { ref: r, got: got[bi], iou: best };
+  });
+}
+
+for (const model of MODELS) {
+  test(`${model} matches the Python runner`, async ({ page }) => {
+    const errors = watchErrors(page);
+    const ref = golden(model);
+    const got = await runOnFixture(page, model);
+    expect(got.kind).toBe(ref.kind);
+
+    if (ref.kind === "classes") {
+      expect(got.items[0].name, "top-1 class").toBe(ref.items[0].name);
+      for (const r of ref.items) {
+        const g = got.items.find((x) => x.name === r.name);
+        expect(g, `${r.name} in the JS top-k`).toBeTruthy();
+        expect(Math.abs(g.score - r.score), `${r.name} score`).toBeLessThanOrEqual(0.01);
+      }
+    } else if (ref.kind === "alpha" || ref.kind === "depth") {
+      const idx = ref.grid.map((v, i) => i).filter((i) => ref.grid[i] != null && got.grid[i] != null);
+      expect(idx.length).toBeGreaterThan(ref.grid.length * 0.9);
+      const c = corr(idx.map((i) => ref.grid[i]), idx.map((i) => got.grid[i]));
+      expect(c, "correlation with the Python map").toBeGreaterThanOrEqual(MIN_CORR);
+    } else {
+      expect(got.items.length, "number of detections").toBe(ref.items.length);
+      for (const m of matchItems(ref.items, got.items)) {
+        expect(m.iou, `IoU of ${JSON.stringify(m.ref.box)}`).toBeGreaterThanOrEqual(MIN_IOU);
+        expect(Math.abs(m.got.score - m.ref.score), "score").toBeLessThanOrEqual(MAX_DSCORE);
+        if (ref.kind === "poses") {
+          const d = m.ref.keypoints
+            .map((k, j) => [k, m.got.keypoints[j]])
+            .filter(([k]) => k[2] > 0.5)
+            .map(([k, g]) => Math.hypot(k[0] - g[0], k[1] - g[1]));
+          if (d.length) expect(d.reduce((s, v) => s + v, 0) / d.length, "mean keypoint distance (px)").toBeLessThanOrEqual(MAX_KPT_PX);
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}

@@ -8,3 +8,7 @@ outputs/
 dist/
 # models served next to the in-browser demo (copied by the Pages workflow)
 web/models/
+# browser tests (tests/web)
+tests/web/node_modules/
+tests/web/test-results/
+tests/web/playwright-report/

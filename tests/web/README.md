@@ -1,0 +1,27 @@
+# Browser tests (web/)
+
+Playwright + Chromium tests for the in-browser demo, run by
+[`.github/workflows/web.yml`](../../.github/workflows/web.yml) on every pull request
+that touches `web/`, the web catalog or a runner.
+
+| Spec | Checks |
+|---|---|
+| `parity.spec.mjs` | The JavaScript runners reproduce the Python runners on `fixtures/frame.png` (a 1280×720 frame of `assets/demo.mp4`): same number of detections, matched box IoU ≥ 0.99 and score difference ≤ 0.01, keypoints within 3 px, same top-1 class and top-5 probabilities within 0.01, mask correlation ≥ 0.999. Models: YuNet-n, MobileNetV4-Conv-S, YOLOX-S, YOLO26n-pose, RVM-MobileNetV3. |
+| `ui.spec.mjs` | Compare mode (two models, split results, toggle off), benchmark (one model, Markdown copy), language switch, offline use after "Make available offline" (reload with the network off, run a saved model, unsaved models refused). Desktop and Pixel 7 viewports. |
+
+Every test also fails on any uncaught page error.
+
+```bash
+# models the browser cannot download directly are staged as on GitHub Pages
+for m in yolox_s yolo26n_pose rvm_mobilenetv3; do python tools/fetch_model.py $m; done
+python tools/build_web_catalog.py --stage web/models --only yolox_s yolo26n_pose rvm_mobilenetv3
+
+cd tests/web
+npm ci
+npx playwright install chromium
+npx playwright test               # serves the repository root on 127.0.0.1:8765
+```
+
+The reference outputs in `golden/` come from the Python runners
+(`python tests/web/make_golden.py`, needs onnxruntime and the fetched models);
+regenerate them when a runner or the fixture changes, and say so in the pull request.

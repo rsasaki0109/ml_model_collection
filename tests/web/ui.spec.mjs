@@ -1,0 +1,91 @@
+// The demo's features, end to end (desktop and phone viewport): compare mode,
+// benchmark, language switch, offline use. Models are ones the browser fetches
+// directly (Hugging Face / GitHub raw), so no export is needed.
+import { test, expect } from "@playwright/test";
+import { FIXTURE, openApp, watchErrors } from "./helpers.mjs";
+
+test("compare mode runs two models on the same frame", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=yunet_n&vs=mobilenetv4_conv_small");
+  await expect(page.locator("#compare")).toHaveClass(/active/);
+  await page.click("#start"); // loads slot A, then slot B, on the sample video
+  await page.waitForFunction(() => window.mlmcLast && window.mlmcLastB, null, { timeout: 150_000 });
+  await page.evaluate(() => { window.mlmcLast = window.mlmcLastB = null; });
+  await page.setInputFiles("#media-file", FIXTURE);
+  await page.waitForFunction(() => window.mlmcLast && window.mlmcLastB, null, { timeout: 60_000 });
+  expect(await page.evaluate(() => [window.mlmcLast.kind, window.mlmcLastB.kind])).toEqual(["faces", "classes"]);
+  await expect(page.locator("#results .res-col")).toHaveCount(2);
+  await expect(page.locator("#thr-list label")).toHaveCount(1); // YuNet has a threshold, the classifier none
+  // the canvas holds both panels
+  const [w, h] = await page.evaluate(() => [document.getElementById("view").width, document.getElementById("view").height]);
+  expect(w === 2 * 1280 || h === 2 * 720).toBe(true);
+  // compare off: back to one model
+  await page.click("#compare");
+  await expect(page.locator("#slots")).toBeHidden();
+  expect(page.url()).not.toContain("vs=");
+  expect(errors).toEqual([]);
+});
+
+test("benchmark measures a model and copies a Markdown table", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = watchErrors(page);
+  await openApp(page, "#bench");
+  await expect(page.locator("#bench")).toBeVisible();
+  await page.waitForFunction(() => document.querySelectorAll("#bench-models input").length > 0);
+  await page.click("#bench-none");
+  await page.check("#bench-models input[value=yunet_n]");
+  await page.click("#bench-run");
+  await page.waitForFunction(() => window.mlmcBench, null, { timeout: 150_000 });
+  const rows = await page.evaluate(() => window.mlmcBench.rows);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].error).toBeUndefined();
+  expect(rows[0].total).toBeGreaterThan(0);
+  expect(rows[0].runs).toBeGreaterThanOrEqual(3);
+  await expect(page.locator("#bench-table tr")).toHaveCount(2);
+  await page.click("#bench-copy");
+  const md = await page.evaluate(() => navigator.clipboard.readText());
+  expect(md).toContain("| YuNet-n | face_detection |");
+  expect(errors).toEqual([]);
+});
+
+test("language switch translates the UI", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page);
+  await page.evaluate(() => localStorage.setItem("mlmc-lang", "en"));
+  await page.reload();
+  await page.waitForSelector(".model-card");
+  await expect(page.locator("#start")).toContainText("Start");
+  await page.click("#lang");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator("#start")).toContainText("開始");
+  await expect(page.locator("#lang")).toHaveText("English");
+  expect(errors).toEqual([]);
+});
+
+test("works offline once a model has been run", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=yunet_n");
+  await page.click("#start");
+  await page.waitForFunction(() => window.mlmcLast?.kind === "faces", null, { timeout: 150_000 });
+  await page.click("#open-settings");
+  await page.click("#off-prepare");
+  await expect(page.locator("#off-status")).toHaveText(/✓.*✓.*1 /, { timeout: 60_000 });
+  await page.keyboard.press("Escape");
+
+  await context.setOffline(true);
+  await page.goto("about:blank");
+  await page.goto("./#model=yunet_n");
+  await page.waitForSelector(".model-card");
+  expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
+  await expect(page.locator("#offline-chip")).toBeVisible();
+  await page.click("#start");
+  await page.waitForFunction(() => window.mlmcLast?.kind === "faces", null, { timeout: 60_000 });
+  expect(await page.evaluate(() => window.mlmcLast.items.length)).toBeGreaterThan(0);
+  // a model that was never downloaded is greyed out and refuses to load
+  await page.click(`#tasks button:has-text("Classify"), #tasks button:has-text("分類")`);
+  await expect(page.locator(".model-card.unavailable").first()).toBeVisible();
+  await page.locator(".model-card.unavailable").first().click();
+  await expect(page.locator("#toast")).toContainText(/Offline|オフライン/);
+  await context.setOffline(false);
+  expect(errors).toEqual([]);
+});
