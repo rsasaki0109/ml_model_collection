@@ -81,3 +81,24 @@ export async function cacheUsage() {
     return null;
   }
 }
+
+/** True if ``url`` is in the model cache. */
+export async function isCached(url) {
+  try {
+    const c = await caches.open(CACHE);
+    return !!(await c.match(url));
+  } catch {
+    return false;
+  }
+}
+
+/** Download size in bytes of ``url`` (HEAD request), or null. */
+export async function remoteSize(url) {
+  try {
+    const r = await fetch(url, { method: "HEAD" });
+    const n = Number(r.headers.get("content-length"));
+    return r.ok && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}

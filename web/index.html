@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
 <title>ml_model_collection — run the models in your browser</title>
 <meta name="description" content="Run the collection's ONNX models on your own phone or PC with ONNX Runtime Web (WebAssembly / WebGPU). Nothing is uploaded.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
 <link rel="stylesheet" href="style.css">
 <script>
   // Register the cross-origin-isolation service worker (multi-threaded WASM), reload once.
@@ -21,72 +23,105 @@
 </script>
 </head>
 <body>
-<header>
-  <h1><a href="https://github.com/rsasaki0109/ml_model_collection">ml_model_collection</a> <span>in your browser</span></h1>
-  <p class="lead">Runs on <b>your</b> device with ONNX Runtime Web — WebAssembly on any phone or PC, WebGPU where available.
-    Images and camera frames never leave the device.</p>
+<header class="topbar">
+  <a class="brand" href="https://github.com/rsasaki0109/ml_model_collection" target="_blank" rel="noopener">
+    <span class="logo">🧪</span><span><b>ml_model_collection</b><small data-i18n="tagline"></small></span>
+  </a>
+  <div class="top-actions">
+    <button id="lang" class="pill-btn" aria-label="Language">日本語</button>
+    <button id="open-settings" class="icon-btn" data-i18n-title="btn.settings">⚙︎</button>
+  </div>
 </header>
 
-<main>
-  <section class="panel controls">
-    <div class="row">
-      <label>Task <select id="task"></select></label>
-      <label>Model <select id="model"></select></label>
-    </div>
-    <div id="model-info" class="info"></div>
-    <div class="row">
-      <label>Backend
-        <select id="backend">
-          <option value="wasm">WebAssembly (CPU)</option>
-          <option value="webgpu">WebGPU (GPU)</option>
-        </select>
-      </label>
-      <button id="load" class="primary">Load model</button>
-      <label class="file-btn">… or open .onnx from disk<input id="onnx-file" type="file" accept=".onnx"></label>
-    </div>
-    <div id="progress" class="progress" hidden><div></div><span></span></div>
-    <div id="status" class="status"></div>
-  </section>
-
-  <section class="panel">
-    <div class="row inputs">
-      <button id="src-sample">▶ Sample video</button>
-      <button id="src-camera">📷 Camera</button>
-      <button id="src-flip" hidden>⟲ Switch camera</button>
-      <label class="file-btn">🖼 Photo / video<input id="media-file" type="file" accept="image/*,video/*"></label>
-      <button id="pause" hidden>⏸ Pause</button>
-    </div>
-    <div class="viewer">
+<main class="layout">
+  <section class="stage">
+    <div class="viewer" id="viewer">
       <canvas id="view" width="1280" height="720"></canvas>
-      <div id="placeholder" class="placeholder">Load a model, then pick an input.</div>
+
+      <div class="hud hud-top">
+        <span id="hud-model" class="chip" hidden></span>
+        <span id="hud-perf" class="chip mono" hidden></span>
+      </div>
+
+      <div id="empty" class="overlay">
+        <div class="card">
+          <h2 data-i18n="empty.title"></h2>
+          <p data-i18n="empty.body"></p>
+          <button id="start" class="primary big">▶ <span data-i18n="btn.start"></span></button>
+        </div>
+      </div>
+
+      <div id="loading" class="overlay" hidden>
+        <div class="card">
+          <div class="spinner"></div>
+          <div id="loading-title" class="loading-title"></div>
+          <div class="bar"><div id="loading-bar"></div></div>
+          <div id="loading-detail" class="muted mono"></div>
+        </div>
+      </div>
+
+      <div id="toast" class="toast" role="status" hidden></div>
+
+      <div class="hud hud-bottom">
+        <button id="pause" class="icon-btn glass" data-i18n-title="btn.pause" hidden>⏸</button>
+        <button id="flip" class="icon-btn glass" data-i18n-title="btn.flip" hidden>⟲</button>
+        <button id="snapshot" class="icon-btn glass" data-i18n-title="btn.snapshot">⤓</button>
+        <button id="fullscreen" class="icon-btn glass" data-i18n-title="btn.fullscreen">⛶</button>
+      </div>
     </div>
-    <div class="row">
-      <label id="blend-wrap" hidden>Overlay <input id="blend" type="range" min="0" max="1" step="0.05" value="1"></label>
-      <span id="timing" class="timing"></span>
+
+    <div class="sources segmented" role="tablist">
+      <button id="src-sample" role="tab">🎬 <span data-i18n="src.sample"></span></button>
+      <button id="src-camera" role="tab">📷 <span data-i18n="src.camera"></span></button>
+      <label id="src-media" role="tab" class="seg-file">🖼 <span data-i18n="src.media"></span><input id="media-file" type="file" accept="image/*,video/*"></label>
     </div>
-    <ol id="results" class="results"></ol>
+
+    <div class="tuning">
+      <label id="thr-wrap" hidden><span data-i18n="tune.threshold"></span> <input id="thr" type="range" min="0.05" max="0.95" step="0.05"><output id="thr-val" class="mono"></output></label>
+      <label id="blend-wrap" hidden><span data-i18n="tune.overlay"></span> <input id="blend" type="range" min="0" max="1" step="0.05" value="1"></label>
+    </div>
+
+    <div id="results" class="results"></div>
   </section>
 
-  <section class="panel notes">
-    <h2>Notes</h2>
-    <ul>
-      <li>Models marked <b>⬇</b> download straight from the pinned upstream URL in <code>model.yaml</code>,
-        are checked against its SHA-256, and are cached by the browser (download once).
-        Models marked <b>📦 bundled</b> were fetched / exported by <code>tools/fetch_model.py</code> when this site was built.
-        Every other model: run <code>python tools/fetch_model.py &lt;model&gt;</code> and open
-        <code>&lt;task&gt;/&lt;model&gt;/weights/&lt;file&gt;.onnx</code> with “open .onnx from disk”.</li>
-      <li>Pre/post-processing is a JavaScript port of each model's Python runner (<a href="https://github.com/rsasaki0109/ml_model_collection/tree/main/web">web/js/runners.js</a>).
-        Images are resampled by the browser's canvas rather than OpenCV / PIL, so outputs can differ slightly from the measured numbers in the README.</li>
-      <li>Timing shown here is end-to-end on your device and is <b>not</b> a benchmark record; records come only from <code>tools/benchmark.py</code>.</li>
-      <li>Check each model's weights license (shown above) before using its outputs.</li>
-      <li>Sample video: “Road traffic on Stritarjeva street” by Sounds of Changes,
-        <a href="https://creativecommons.org/licenses/by/3.0">CC BY 3.0</a>, via
-        <a href="https://commons.wikimedia.org/wiki/File:Road_traffic_on_Stritarjeva_street.webm">Wikimedia Commons</a> (trimmed, scaled).</li>
-    </ul>
-    <p class="env" id="env"></p>
-    <button id="clear-cache">Delete cached models</button>
-  </section>
+  <aside class="picker">
+    <nav id="tasks" class="tasks" aria-label="Tasks"></nav>
+    <div id="models" class="models"></div>
+    <label class="file-link"><span data-i18n="btn.openFile"></span>…<input id="onnx-file" type="file" accept=".onnx"></label>
+  </aside>
 </main>
+
+<dialog id="settings">
+  <form method="dialog" class="settings">
+    <h2 data-i18n="btn.settings"></h2>
+    <fieldset>
+      <legend data-i18n="set.backend"></legend>
+      <label><input type="radio" name="backend" value="wasm"> <span data-i18n="set.wasm"></span></label>
+      <label><input type="radio" name="backend" value="webgpu"> <span data-i18n="set.webgpu"></span> <small id="no-webgpu" class="muted"></small></label>
+    </fieldset>
+    <fieldset>
+      <legend data-i18n="set.storage"></legend>
+      <p id="env" class="muted mono"></p>
+      <button type="button" id="clear-cache" data-i18n="btn.clearCache"></button>
+    </fieldset>
+    <fieldset class="about">
+      <legend data-i18n="set.about"></legend>
+      <ul>
+        <li>ONNX Runtime Web — WebAssembly on any device, WebGPU where available. Images and camera frames never leave the device.</li>
+        <li>⬇ models download from the pinned URL in <code>model.yaml</code>, are checked against its SHA-256 and cached by the browser.
+          📦 models were fetched / exported by <code>tools/fetch_model.py</code> when this site was built.
+          📂 models: run <code>python tools/fetch_model.py &lt;model&gt;</code> and open the <code>.onnx</code>.</li>
+        <li>Pre/post-processing is a JavaScript port of each Python runner (<a href="https://github.com/rsasaki0109/ml_model_collection/tree/main/web" target="_blank" rel="noopener">web/</a>).
+          The browser resamples images itself, so outputs can differ slightly from the measured numbers; timing here is not a benchmark record.</li>
+        <li>Check each model's weights license before using its outputs.</li>
+        <li>Sample video: “Road traffic on Stritarjeva street” by Sounds of Changes,
+          <a href="https://creativecommons.org/licenses/by/3.0" target="_blank" rel="noopener">CC BY 3.0</a>, via
+          <a href="https://commons.wikimedia.org/wiki/File:Road_traffic_on_Stritarjeva_street.webm" target="_blank" rel="noopener">Wikimedia Commons</a> (trimmed, scaled).</li>
+      </ul>
+    </fieldset>
+    <button class="primary" value="close" data-i18n="btn.close"></button>
+  </form>
+</dialog>
 
 <video id="video" playsinline muted loop crossorigin="anonymous" hidden></video>
 <script type="module" src="js/app.js"></script>
