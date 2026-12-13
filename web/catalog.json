@@ -1,0 +1,558 @@
+{
+ "_generated_by": "tools/build_web_catalog.py (do not edit by hand)",
+ "labels": {
+  "coco80": [
+   "person",
+   "bicycle",
+   "car",
+   "motorcycle",
+   "airplane",
+   "bus",
+   "train",
+   "truck",
+   "boat",
+   "traffic light",
+   "fire hydrant",
+   "stop sign",
+   "parking meter",
+   "bench",
+   "bird",
+   "cat",
+   "dog",
+   "horse",
+   "sheep",
+   "cow",
+   "elephant",
+   "bear",
+   "zebra",
+   "giraffe",
+   "backpack",
+   "umbrella",
+   "handbag",
+   "tie",
+   "suitcase",
+   "frisbee",
+   "skis",
+   "snowboard",
+   "sports ball",
+   "kite",
+   "baseball bat",
+   "baseball glove",
+   "skateboard",
+   "surfboard",
+   "tennis racket",
+   "bottle",
+   "wine glass",
+   "cup",
+   "fork",
+   "knife",
+   "spoon",
+   "bowl",
+   "banana",
+   "apple",
+   "sandwich",
+   "orange",
+   "broccoli",
+   "carrot",
+   "hot dog",
+   "pizza",
+   "donut",
+   "cake",
+   "chair",
+   "couch",
+   "potted plant",
+   "bed",
+   "dining table",
+   "toilet",
+   "tv",
+   "laptop",
+   "mouse",
+   "remote",
+   "keyboard",
+   "cell phone",
+   "microwave",
+   "oven",
+   "toaster",
+   "sink",
+   "refrigerator",
+   "book",
+   "clock",
+   "vase",
+   "scissors",
+   "teddy bear",
+   "hair drier",
+   "toothbrush"
+  ],
+  "coco17": [
+   "nose",
+   "left_eye",
+   "right_eye",
+   "left_ear",
+   "right_ear",
+   "left_shoulder",
+   "right_shoulder",
+   "left_elbow",
+   "right_elbow",
+   "left_wrist",
+   "right_wrist",
+   "left_hip",
+   "right_hip",
+   "left_knee",
+   "right_knee",
+   "left_ankle",
+   "right_ankle"
+  ],
+  "coco17_skeleton": [
+   [
+    15,
+    13
+   ],
+   [
+    13,
+    11
+   ],
+   [
+    16,
+    14
+   ],
+   [
+    14,
+    12
+   ],
+   [
+    11,
+    12
+   ],
+   [
+    5,
+    11
+   ],
+   [
+    6,
+    12
+   ],
+   [
+    5,
+    6
+   ],
+   [
+    5,
+    7
+   ],
+   [
+    6,
+    8
+   ],
+   [
+    7,
+    9
+   ],
+   [
+    8,
+    10
+   ],
+   [
+    1,
+    2
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    2
+   ],
+   [
+    1,
+    3
+   ],
+   [
+    2,
+    4
+   ],
+   [
+    3,
+    5
+   ],
+   [
+    4,
+    6
+   ]
+  ]
+ },
+ "models": [
+  {
+   "name": "dfine_n",
+   "display_name": "D-FINE-N",
+   "task": "object_detection",
+   "summary": "D-FINE (ICLR 2025) real-time DETR, COCO-only weights, Hugging Face port.",
+   "runner": "hf_detr",
+   "settings": {
+    "score_thr": 0.5
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "dfine_n.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/dfine_n/dfine_n.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/Peterande/D-FINE",
+   "page": "object_detection/dfine_n"
+  },
+  {
+   "name": "dfine_s",
+   "display_name": "D-FINE-S",
+   "task": "object_detection",
+   "summary": "D-FINE (ICLR 2025) real-time DETR, COCO-only weights, Hugging Face port.",
+   "runner": "hf_detr",
+   "settings": {
+    "score_thr": 0.5
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "dfine_s.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/dfine_s/dfine_s.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/Peterande/D-FINE",
+   "page": "object_detection/dfine_s"
+  },
+  {
+   "name": "rtdetr_r18vd",
+   "display_name": "RT-DETR-R18",
+   "task": "object_detection",
+   "summary": "Real-time DETR (NMS-free) with ResNet-18vd backbone, Hugging Face port.",
+   "runner": "hf_detr",
+   "settings": {
+    "score_thr": 0.5
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "rtdetr_r18vd.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/rtdetr_r18vd/rtdetr_r18vd.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/lyuwenyu/RT-DETR",
+   "page": "object_detection/rtdetr_r18vd"
+  },
+  {
+   "name": "yolo26n",
+   "display_name": "YOLO26n",
+   "task": "object_detection",
+   "summary": "Smallest Ultralytics YOLO26 detector (2026-01), NMS-free end-to-end head. AGPL-3.0 (copyleft).",
+   "runner": "yolo_e2e",
+   "settings": {
+    "score_thr": 0.35
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "yolo26n.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": null,
+   "fetch": "export",
+   "license": {
+    "code": "AGPL-3.0",
+    "weights": "AGPL-3.0",
+    "weights_category": "copyleft"
+   },
+   "source": "https://github.com/ultralytics/ultralytics",
+   "page": "object_detection/yolo26n"
+  },
+  {
+   "name": "yolox_s",
+   "display_name": "YOLOX-S",
+   "task": "object_detection",
+   "summary": "Anchor-free YOLO variant from Megvii. Official ONNX export.",
+   "runner": "yolox",
+   "settings": {
+    "score_thr": 0.35,
+    "iou_thr": 0.45
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "yolox_s.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/yolox_s/yolox_s.onnx",
+   "fetch": "download",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/Megvii-BaseDetection/YOLOX",
+   "page": "object_detection/yolox_s"
+  },
+  {
+   "name": "depth_anything_v2_small",
+   "display_name": "Depth-Anything-V2-S",
+   "task": "depth_estimation",
+   "summary": "Depth Anything V2 (Small, 24.8M params): relative monocular depth (affine-invariant disparity).",
+   "runner": "hf_depth",
+   "settings": {},
+   "input_shape": [
+    1,
+    3,
+    518,
+    924
+   ],
+   "file": "depth_anything_v2_small.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/depth_anything_v2_small/depth_anything_v2_small.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/DepthAnything/Depth-Anything-V2",
+   "page": "depth_estimation/depth_anything_v2_small"
+  },
+  {
+   "name": "moge2_vits",
+   "display_name": "MoGe-2-S",
+   "task": "depth_estimation",
+   "summary": "Microsoft MoGe-2 (ViT-S, 35M, with normals): metric point map, depth, normals and camera FOV from one image. Official author ONNX.",
+   "runner": "moge2",
+   "settings": {
+    "num_tokens": 1800,
+    "max_side": 512
+   },
+   "input_shape": [
+    1,
+    3,
+    720,
+    1280
+   ],
+   "file": "moge2_vits.onnx",
+   "url": "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx",
+   "sha256": "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0",
+   "site_path": null,
+   "fetch": "download",
+   "license": {
+    "code": "MIT",
+    "weights": "MIT",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/microsoft/MoGe",
+   "page": "depth_estimation/moge2_vits"
+  },
+  {
+   "name": "yolo26n_pose",
+   "display_name": "YOLO26n-pose",
+   "task": "pose_estimation",
+   "summary": "Ultralytics YOLO26n-pose: smallest NMS-free one-stage pose model. AGPL-3.0 (copyleft).",
+   "runner": "yolo_e2e_pose",
+   "settings": {
+    "score_thr": 0.3
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    640
+   ],
+   "file": "yolo26n_pose.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/yolo26n_pose/yolo26n_pose.onnx",
+   "fetch": "download",
+   "license": {
+    "code": "AGPL-3.0",
+    "weights": "AGPL-3.0",
+    "weights_category": "copyleft"
+   },
+   "source": "https://github.com/ultralytics/ultralytics",
+   "page": "pose_estimation/yolo26n_pose"
+  },
+  {
+   "name": "rvm_mobilenetv3",
+   "display_name": "RVM-MobileNetV3",
+   "task": "background_removal",
+   "summary": "Robust Video Matting (WACV 2022), MobileNetV3: real-time recurrent human video matting. GPL-3.0.",
+   "runner": "rvm",
+   "settings": {
+    "max_side": 1280
+   },
+   "input_shape": [
+    1,
+    3,
+    720,
+    1280
+   ],
+   "file": "rvm_mobilenetv3.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/rvm_mobilenetv3/rvm_mobilenetv3.onnx",
+   "fetch": "download",
+   "license": {
+    "code": "GPL-3.0",
+    "weights": "GPL-3.0",
+    "weights_category": "copyleft"
+   },
+   "source": "https://github.com/PeterL1n/RobustVideoMatting",
+   "page": "background_removal/rvm_mobilenetv3"
+  },
+  {
+   "name": "yunet_n",
+   "display_name": "YuNet-n",
+   "task": "face_detection",
+   "summary": "YuNet-n (libfacedetection.train, 2023): 76K-param anchor-free face detector with 5 landmarks.",
+   "runner": "yunet",
+   "settings": {
+    "score_thr": 0.6,
+    "nms_iou": 0.3,
+    "max_side": 1280
+   },
+   "input_shape": [
+    1,
+    3,
+    736,
+    1280
+   ],
+   "file": "yunet_n.onnx",
+   "url": "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/dca340aa082c71081a68d17db8e58b33a58a914b/onnx/yunet_n_dynamic.onnx",
+   "sha256": "104ee26c71d5c270ce79a6b3dced91c91013260d29a6bf18f9296c5b8c4c2b12",
+   "site_path": null,
+   "fetch": "download",
+   "license": {
+    "code": "BSD-3-Clause",
+    "weights": "BSD-3-Clause",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/ShiqiYu/libfacedetection.train",
+   "page": "face_detection/yunet_n"
+  },
+  {
+   "name": "mobilenetv4_conv_medium",
+   "display_name": "MobileNetV4-Conv-M",
+   "task": "image_classification",
+   "summary": "MobileNetV4 conv medium (timm e500 recipe, 9.7M params, 1.1 GMACs), official onnx-community export.",
+   "runner": "timm_classifier",
+   "settings": {
+    "size": 256,
+    "crop_pct": 0.95,
+    "interpolation": "bicubic"
+   },
+   "input_shape": [
+    1,
+    3,
+    256,
+    256
+   ],
+   "file": "mobilenetv4_conv_medium.onnx",
+   "url": "https://huggingface.co/onnx-community/mobilenetv4_conv_medium.e500_r256_in1k/resolve/46483fa826d2e19a097d182e35d1988f51c2180b/onnx/model.onnx",
+   "sha256": "f67257da6f91c00cd1d063a61a377718f004305c1299360a5c077e4c2b02b67a",
+   "site_path": null,
+   "fetch": "download",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/huggingface/pytorch-image-models",
+   "page": "image_classification/mobilenetv4_conv_medium"
+  },
+  {
+   "name": "mobilenetv4_conv_small",
+   "display_name": "MobileNetV4-Conv-S",
+   "task": "image_classification",
+   "summary": "MobileNetV4 conv small (timm e2400 recipe, 3.8M params, 0.2 GMACs), official onnx-community export.",
+   "runner": "timm_classifier",
+   "settings": {
+    "size": 224,
+    "crop_pct": 0.875,
+    "interpolation": "bicubic"
+   },
+   "input_shape": [
+    1,
+    3,
+    224,
+    224
+   ],
+   "file": "mobilenetv4_conv_small.onnx",
+   "url": "https://huggingface.co/onnx-community/mobilenetv4_conv_small.e2400_r224_in1k/resolve/3ba07f12712fa58fd6b3d661f9909c9e332c5005/onnx/model.onnx",
+   "sha256": "ca5b8dbf490f54e83c5d72f787821565447ea94347935f6b834cf0a4af0e8d37",
+   "site_path": null,
+   "fetch": "download",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/huggingface/pytorch-image-models",
+   "page": "image_classification/mobilenetv4_conv_small"
+  },
+  {
+   "name": "repvit_m1_1",
+   "display_name": "RepViT-M1.1",
+   "task": "image_classification",
+   "summary": "RepViT-M1.1 (CVPR 2024): re-parameterised mobile CNN with ViT design, distilled (8.8M params).",
+   "runner": "timm_classifier",
+   "settings": {
+    "size": 224,
+    "crop_pct": 0.95,
+    "interpolation": "bicubic"
+   },
+   "input_shape": [
+    1,
+    3,
+    224,
+    224
+   ],
+   "file": "repvit_m1_1.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/repvit_m1_1/repvit_m1_1.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/THU-MIG/RepViT",
+   "page": "image_classification/repvit_m1_1"
+  }
+ ]
+}

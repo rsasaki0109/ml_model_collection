@@ -1,0 +1,72 @@
+# Build and publish the in-browser demo (web/) to GitHub Pages.
+#
+# One-time setup: repository Settings -> Pages -> Build and deployment ->
+# Source: "GitHub Actions". The site is then served at
+# https://<owner>.github.io/<repo>/ (redirects to web/).
+#
+# Models whose upstream URL has CORS headers (Hugging Face, raw GitHub) are
+# downloaded by the browser itself. The models in tools/build_web_catalog.py
+# BUNDLE are fetched / exported here with tools/fetch_model.py (the same
+# pinned sources and SHA-256 checks as everywhere else in the repo) and
+# served next to the page; see web/README.md.
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "tools/**", "*/*/model.yaml", "*/*/export.py", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Versions the bundled exports were verified with (web/README.md).
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
+      - run: pip install transformers==5.27.1 timm==1.0.32 onnx==1.23.2 huggingface_hub safetensors pyyaml numpy opencv-python-headless
+      - run: python tools/build_web_catalog.py --check
+      - name: Cache fetched models
+        uses: actions/cache@v4
+        with:
+          path: "*/*/weights"
+          key: web-models-${{ hashFiles('*/*/model.yaml', '*/*/export.py', 'tools/mlmc/**/*.py') }}
+      - name: Fetch / export bundled models
+        run: |
+          for m in $(python tools/build_web_catalog.py --list-bundled); do
+            python tools/fetch_model.py "$m"
+          done
+      - name: Assemble site
+        run: |
+          mkdir -p _site/assets
+          cp -r web _site/web
+          rm -rf _site/web/models
+          python tools/build_web_catalog.py --stage _site/web/models
+          cp assets/demo.mp4 _site/assets/
+          cp LICENSE _site/
+          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=web/"><a href="web/">ml_model_collection in your browser</a>\n' > _site/index.html
+          du -sh _site; find _site -name '*.onnx' -exec ls -la {} \;
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
