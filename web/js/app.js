@@ -9,7 +9,8 @@ import { depthAt, drawResult } from "./render.js";
 import { quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
-  cacheRuntime, cacheUsage, clearCache, exists, fetchModel, isCached, modelCacheStats, offlineState, remoteSize,
+  cacheRuntime, cacheUsage, clearCache, exists, fetchExtras, fetchModel, isCached, modelCacheStats, modelCached, modelSize,
+  offlineState,
 } from "./loader.js";
 
 const ORT_VERSION = "1.31.1";
@@ -20,7 +21,7 @@ const RUNTIME_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mj
 const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
   ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
-  ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"],
+  ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"], ["ocr", "🔤"],
 ];
 const DEFAULT_MODELS = ["dfine_n", "mobilenetv4_conv_small", "yunet_n"];
 const SLOT_NAMES = ["A", "B"];
@@ -185,7 +186,7 @@ async function decorateCard(card, m) {
     h.textContent = t("src.fileHint", { name: m.name, path: `${m.page}/weights/${m.file}` });
     return;
   }
-  if (await isCached(s.url)) {
+  if (await modelCached(m, s.url)) {
     const c = card.querySelector(".cached");
     c.hidden = false;
     c.textContent = `✓ ${t("badge.cached")}`;
@@ -196,7 +197,7 @@ async function decorateCard(card, m) {
     h.textContent = t("off.needsNet");
     return;
   }
-  if (!(m.name in state.sizes)) state.sizes[m.name] = await remoteSize(s.url);
+  if (!(m.name in state.sizes)) state.sizes[m.name] = await modelSize(m, s.url);
   if (state.sizes[m.name]) {
     const z = card.querySelector(".size");
     z.hidden = false;
@@ -221,7 +222,7 @@ async function selectModel(m, slot) {
   renderModels();
   const s = await sourceOf(m);
   if (s.kind === "file") { fileSlot = slot; ui.onnxFile.click(); return; }
-  if (!navigator.onLine && !(await isCached(s.url))) { toast(t("off.notSaved", { name: m.display_name }), { error: true }); return; }
+  if (!navigator.onLine && !(await modelCached(m, s.url))) { toast(t("off.notSaved", { name: m.display_name }), { error: true }); return; }
   loadModel(m, slot);
 }
 
@@ -256,7 +257,7 @@ async function loadOrt() {
 
 async function createSession(bytes) {
   const ort = await loadOrt();
-  const opts = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all" });
+  const opts = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all", logSeverityLevel: 3 });
   if (state.backend === "webgpu" && "gpu" in navigator) {
     try {
       return { session: await ort.InferenceSession.create(bytes, opts(["webgpu", "wasm"])), used: "WebGPU" };
@@ -270,6 +271,7 @@ async function createSession(bytes) {
 
 function releaseSlot(i) {
   const s = state.slots[i];
+  s.runner?.release?.();
   s.runner?.session.release?.();
   state.slots[i] = newSlot();
 }
@@ -284,7 +286,7 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     const tag = state.compare ? `${SLOT_NAMES[slot]} · ${m.display_name}` : m.display_name;
     if (!bytes) {
       const s = await sourceOf(m);
-      const titles = { downloading: "load.downloading", cached: "load.cached", verifying: "load.verifying" };
+      const titles = { downloading: "load.downloading", cached: "load.cached", verifying: "load.verifying", retrying: "load.retrying" };
       showLoading(`${t("load.downloading")} — ${tag}`, 0, state.sizes[m.name]);
       bytes = await fetchModel(s.url, {
         sha256: s.kind === "url" ? m.sha256 : null,
@@ -295,6 +297,13 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
     const { session, used } = await createSession(bytes);
     const runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
+    if (m.extra_files) {
+      const files = await fetchExtras(m, {
+        onProgress: (name, got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total),
+      });
+      showLoading(`${t("load.session")} — ${tag}`, 1, 1);
+      await runner.init({ files, createSession: async (b) => (await createSession(b)).session });
+    }
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
     state.fps = 0;
@@ -570,6 +579,27 @@ function resultNodes(res) {
       tag(res.metric ? t("res.metricDepth", { m: quantile(res.values.filter(Number.isFinite), 0.5).toFixed(2) }) : t("res.relDepth"));
       break;
     case "alpha": tag(t("res.alpha")); break;
+    case "text": {
+      if (!res.items.length) { tag(t("res.noText")); break; }
+      const list = document.createElement("ol");
+      list.className = "ocr-lines";
+      for (const it of res.items) {
+        const li = document.createElement("li");
+        li.innerHTML = "<span></span><small class=\"mono muted\"></small>";
+        li.firstChild.textContent = it.text;
+        li.lastChild.textContent = it.score.toFixed(2);
+        list.append(li);
+      }
+      const copy = document.createElement("button");
+      copy.className = "copy-text";
+      copy.textContent = `📋 ${t("res.copyText", { n: res.items.length })}`;
+      copy.onclick = async () => {
+        const text = res.items.map((it) => it.text).join("\n");
+        try { await navigator.clipboard.writeText(text); toast(t("res.copied"), { ms: 1500 }); } catch { prompt(t("res.copyText", { n: res.items.length }), text); }
+      };
+      nodes.push(list, copy);
+      break;
+    }
     default:
   }
   return nodes;
@@ -693,7 +723,8 @@ async function prepareOffline() {
     await reg?.update(); // refreshes the app shell
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
-      "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/render.js", "js/runners.js", SAMPLE_VIDEO];
+      "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js",
+      SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
   } catch (e) {

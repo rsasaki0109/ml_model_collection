@@ -103,6 +103,24 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
         ctx.fill();
       }
     }
+  } else if (res.kind === "text") {
+    // tools/mlmc/ocr.py render: text-line quads and the recognised strings above them.
+    ctx.strokeStyle = "#ff0";
+    for (const it of res.items) {
+      ctx.beginPath();
+      it.poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.stroke();
+    }
+    for (const it of res.items) {
+      const x = Math.min(...it.poly.map((p) => p[0])), y = Math.min(...it.poly.map((p) => p[1]));
+      ctx.font = `600 ${fs}px system-ui, sans-serif`;
+      const tw = ctx.measureText(it.text).width, ty = Math.max(y - lw, fs + 4);
+      ctx.fillStyle = "rgba(0,0,0,.75)";
+      ctx.fillRect(x, ty - fs - 4, tw + 8, fs + 6);
+      ctx.fillStyle = "#ff0";
+      ctx.fillText(it.text, x + 4, ty - 3);
+    }
   } else if (res.kind === "depth") {
     // tools/mlmc/depth.py colorize: near = bright; 2nd-98th percentile per frame.
     const v = res.metric ? Float32Array.from(res.values, (d) => (Number.isFinite(d) ? 1 / Math.max(d, 1e-6) : NaN)) : res.values;

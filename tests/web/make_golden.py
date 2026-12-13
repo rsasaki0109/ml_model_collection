@@ -4,7 +4,8 @@
     python tests/web/make_golden.py            # writes tests/web/golden/<model>.json
 
 The browser tests (tests/web/parity.spec.mjs) run the same models on the same
-image (fixtures/frame.png) in ONNX Runtime Web and compare with these files.
+image (fixtures/frame.png; OCR: fixtures/ocr_text.png) in ONNX Runtime Web and
+compare with these files.
 Depth / alpha maps are sampled on a 64 x 36 grid (nearest), as the test does.
 Needs onnxruntime and opencv-python; regenerate when a runner or the fixture
 changes.
@@ -23,7 +24,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.mlmc.catalog import get_model  # noqa: E402
 
-MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3"]
+MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
+          "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny"]
+# fixture per model (default frame.png); ocr_text.png: rendered English / Japanese lines
+FIXTURES = {"ppocrv5_mobile_en": "ocr_text.png", "ppocrv6_small": "ocr_text.png", "ppocrv6_tiny": "ocr_text.png"}
 GRID = (64, 36)
 
 
@@ -48,6 +52,9 @@ def to_json(res) -> dict:
     if hasattr(res, "names"):
         return {"kind": "classes", "items": [{"name": n, "score": round(float(s), 5)}
                                              for n, s in zip(res.names, res.scores)]}
+    if hasattr(res, "texts"):
+        return {"kind": "text", "items": [{"poly": [r6(p) for p in poly], "text": t, "score": round(float(s), 4)}
+                                          for poly, t, s in zip(res.polys, res.texts, res.scores)]}
     if hasattr(res, "alpha"):
         return {"kind": "alpha", "grid": grid(res.alpha)}
     if hasattr(res, "values"):
@@ -57,12 +64,13 @@ def to_json(res) -> dict:
 
 def main() -> None:
     names = sys.argv[1:] or MODELS
-    frame = cv2.imread(str(Path(__file__).parent / "fixtures" / "frame.png"))
     out_dir = Path(__file__).parent / "golden"
     out_dir.mkdir(exist_ok=True)
     for name in names:
+        fixture = FIXTURES.get(name, "frame.png")
+        frame = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))
         runner = get_model(name).load_runner(provider="cpu")
-        data = {"model": name, "image": "fixtures/frame.png", "result": to_json(runner(frame))}
+        data = {"model": name, "image": f"fixtures/{fixture}", "result": to_json(runner(frame))}
         (out_dir / f"{name}.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
         print(f"[{name}] {data['result']['kind']} -> golden/{name}.json")
 

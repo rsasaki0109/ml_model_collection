@@ -10,7 +10,7 @@
 
 import { createRunner } from "./runners.js";
 import { t } from "./i18n.js";
-import { fetchModel, isCached, remoteSize } from "./loader.js";
+import { fetchExtras, fetchModel, modelCached, modelSize } from "./loader.js";
 
 const WARMUP = 2;
 const MAX_RUNS = 10;
@@ -19,7 +19,7 @@ const BUDGET_MS = 8000;
 const FRAME_TIME = 1.0; // seconds into the sample video
 const STORE = "mlmc-bench";
 // default selection: the lightest model of each task (keeps the first download small)
-const QUICK = ["dfine_n", "yunet_n", "yolo26n_pose", "mobilenetv4_conv_small", "depth_anything_v2_small", "rvm_mobilenetv3"];
+const QUICK = ["dfine_n", "yunet_n", "yolo26n_pose", "mobilenetv4_conv_small", "depth_anything_v2_small", "rvm_mobilenetv3", "ppocrv6_tiny"];
 
 const $ = (id) => document.getElementById(id);
 const median = (a) => {
@@ -138,9 +138,9 @@ export function initBench(ctx) {
     let bytes = 0, n = 0;
     for (const m of ms) {
       const s = await ctx.sourceOf(m);
-      if (await isCached(s.url)) continue;
+      if (await modelCached(m, s.url)) continue;
       n++;
-      bytes += (await remoteSize(s.url)) || 0;
+      bytes += (await modelSize(m, s.url)) || 0;
     }
     ui.dl.textContent = n ? t("bench.download", { n, mb: (bytes / 1e6).toFixed(0) }) : t("bench.allCached");
     ui.run.disabled = running ? false : !ms.length || !chosenBackends().length;
@@ -213,9 +213,9 @@ export function initBench(ctx) {
     return { ort, session, used: backend === "webgpu" ? "WebGPU" : `WASM×${ctx.threads()}` };
   }
 
-  async function measure(m, backend, frame, bytes) {
+  async function measure(m, backend, frame, bytes, extras) {
     const row = { name: m.name, display_name: m.display_name, task: m.task, backend };
-    let session = null;
+    let session = null, release = () => {};
     try {
       if (!warmed.has(backend)) {
         // the first session on a backend also initialises the runtime (WASM
@@ -229,6 +229,8 @@ export function initBench(ctx) {
       row.load = performance.now() - t0;
       row.used = s.used;
       const runner = createRunner(s.ort, session, m, { labels: ctx.catalog.labels, classnames: ctx.classnames });
+      if (m.extra_files) await runner.init({ files: extras, createSession: async (b) => (await createSession(b, backend)).session });
+      release = () => runner.release?.();
       const W = frame.width, H = frame.height;
       for (let i = 0; i < WARMUP; i++) {
         runner.reset?.();
@@ -255,6 +257,7 @@ export function initBench(ctx) {
       console.error(e);
       row.error = String(e.message ?? e).split("\n")[0].slice(0, 200);
     } finally {
+      release();
       session?.release?.();
     }
     return row;
@@ -283,7 +286,7 @@ export function initBench(ctx) {
       let k = 0;
       for (const m of models) {
         if (cancel) break;
-        let bytes;
+        let bytes, extras = {};
         try {
           const s = await ctx.sourceOf(m);
           bytes = await fetchModel(s.url, {
@@ -291,6 +294,9 @@ export function initBench(ctx) {
             onProgress: (got, all) => {
               ui.status.textContent = `${t("load.downloading")} — ${m.display_name} ${all ? `${(100 * got / all).toFixed(0)}%` : `${(got / 1e6).toFixed(0)} MB`}`;
             },
+          });
+          extras = await fetchExtras(m, {
+            onProgress: (name) => { ui.status.textContent = `${t("load.downloading")} — ${m.display_name} (${name})`; },
           });
         } catch (e) {
           for (const b of backends) res.rows.push({ name: m.name, display_name: m.display_name, task: m.task, backend: b, error: String(e.message ?? e) });
@@ -302,7 +308,7 @@ export function initBench(ctx) {
           if (cancel) break;
           k++;
           ui.status.textContent = `${t("bench.running")} ${k}/${total} — ${m.display_name} · ${b === "webgpu" ? "WebGPU" : "WASM"}`;
-          res.rows.push(await measure(m, b, frame, bytes));
+          res.rows.push(await measure(m, b, frame, bytes, extras));
           renderTable(res);
         }
       }

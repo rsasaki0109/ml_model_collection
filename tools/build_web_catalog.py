@@ -72,6 +72,10 @@ WEB_RUNNERS: dict[str, tuple[str, dict]] = {
     "moge2_vits": ("moge2", {"num_tokens": 1800, "max_side": 512}),
     # background removal
     "rvm_mobilenetv3": ("rvm", {"max_side": 1280}),
+    # OCR (detector + recognizer + dictionary; settings from model.yaml ``ocr:``)
+    "ppocrv5_mobile_en": ("ppocr", {"max_side": 1920}),
+    "ppocrv6_small": ("ppocr", {"max_side": 1920}),
+    "ppocrv6_tiny": ("ppocr", {"max_side": 1920}),
     # Not listed: BiRefNet-lite (1024 px Swin graph, > 10 min per image on 4-thread
     # WebAssembly) and BEN2-Base (float16 graph, no WebAssembly kernels; untested on WebGPU).
 }
@@ -97,6 +101,15 @@ def entry(m) -> dict:
     w = lic.get("weights", {}).get("spdx")
     c = lic.get("code", {}).get("spdx")
     url = browser_url(art.get("url")) if art.get("fetch") == "download" else None
+    extra = None
+    if art.get("fetch") == "download_files":
+        # several files (OCR: detector, recognizer, dictionary); usable only if every host allows CORS
+        files = art["files"]
+        if all(browser_url(f["url"]) for f in files):
+            main = next(f for f in files if f["path"] == art["file"])
+            url = main["url"]
+            art = {**art, "sha256": main["sha256"]}
+            extra = [{"name": f["path"], "url": f["url"], "sha256": f["sha256"]} for f in files if f is not main]
     e = {
         "name": m.name,
         "display_name": m.display_name,
@@ -116,6 +129,10 @@ def entry(m) -> dict:
     }
     if "classification" in m.meta:
         e["settings"] = {**m.meta["classification"], **settings}
+    if "ocr" in m.meta:
+        e["settings"] = {**m.meta["ocr"], **settings}
+    if extra:
+        e["extra_files"] = extra
     return e
 
 

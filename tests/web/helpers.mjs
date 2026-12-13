@@ -3,13 +3,26 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { expect } from "@playwright/test";
 
-export const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "frame.png");
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+export const FIXTURE = path.join(FIXTURES, "frame.png");
+export const fixture = (name) => path.join(FIXTURES, name);
 
 /** Collect uncaught page errors; assert none at the end of the test. */
 export function watchErrors(page) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   return errors;
+}
+
+/** Wait until ``predicate`` (a page function) is true; fail at once, with its text, if an error toast appears. */
+export async function waitForApp(page, predicate, timeout = 150_000) {
+  const handle = await page.waitForFunction((src) => {
+    if (new Function(`return (${src})()`)()) return "ok";
+    const t = document.querySelector("#toast");
+    return t && !t.hidden && t.classList.contains("error") ? `error toast: ${t.textContent}` : false;
+  }, predicate.toString(), { timeout });
+  const v = await handle.jsonValue();
+  if (v !== "ok") throw new Error(v);
 }
 
 /** Open the app at ``hash`` and wait until the service worker controls it (cross-origin isolated). */
@@ -21,12 +34,12 @@ export async function openApp(page, hash = "") {
 }
 
 /** Load ``model`` and run it on the fixture image via the Photo input; returns window.mlmcLast. */
-export async function runOnFixture(page, model) {
+export async function runOnFixture(page, model, image = FIXTURE) {
   await openApp(page, `#model=${model}`);
   await page.evaluate(() => localStorage.setItem("mlmc-backend", "wasm"));
-  await page.setInputFiles("#media-file", FIXTURE);
+  await page.setInputFiles("#media-file", image);
   await page.click(".model-card.active");
-  await page.waitForFunction(() => window.mlmcLast, null, { timeout: 150_000 });
+  await waitForApp(page, () => window.mlmcLast);
   await expect(page.locator("#src-media")).toHaveClass(/active/);
   return page.evaluate(() => {
     const r = window.mlmcLast;

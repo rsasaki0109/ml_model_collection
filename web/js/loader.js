@@ -34,6 +34,21 @@ async function openCache() {
   try { return await caches.open(CACHE); } catch { return null; } // Cache Storage needs a secure context
 }
 
+/** GET ``url``, retrying rate limits (429) and server errors with backoff (honours Retry-After). */
+async function fetchRetry(url, onStatus, tries = 4) {
+  for (let i = 0; ; i++) {
+    const resp = await fetch(url, { mode: "cors" });
+    if (resp.ok) return resp;
+    if (i + 1 >= tries || !(resp.status === 429 || resp.status >= 500)) {
+      throw new Error(`HTTP ${resp.status} for ${url}`);
+    }
+    const ra = Number(resp.headers.get("retry-after"));
+    const wait = Math.min(ra > 0 ? ra * 1000 : 2000 * 2 ** i, 20_000);
+    onStatus?.("retrying");
+    await new Promise((r) => setTimeout(r, wait));
+  }
+}
+
 /** Bytes of ``url``; ``sha256`` (hex) is checked on download. */
 export async function fetchModel(url, { sha256 = null, onProgress = null, onStatus = null } = {}) {
   const cache = await openCache();
@@ -43,8 +58,7 @@ export async function fetchModel(url, { sha256 = null, onProgress = null, onStat
     return new Uint8Array(await hit.arrayBuffer());
   }
   onStatus?.("downloading");
-  const resp = await fetch(url, { mode: "cors" });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+  const resp = await fetchRetry(url, onStatus);
   const bytes = await readWithProgress(resp, onProgress);
   if (sha256) {
     onStatus?.("verifying");
@@ -141,4 +155,35 @@ export async function offlineState(runtimeUrls) {
   } catch {
     return { runtime: false, shell: false };
   }
+}
+
+/** Every file of a model: the main ONNX file (``url``) and ``m.extra_files`` (e.g. OCR recognizer, dictionary). */
+export function modelFiles(m, url) {
+  return [{ name: m.file, url, sha256: m.url ? m.sha256 : null }, ...(m.extra_files || [])];
+}
+
+/** True if all of a model's files are in the cache. */
+export async function modelCached(m, url) {
+  for (const f of modelFiles(m, url)) if (!(await isCached(f.url))) return false;
+  return true;
+}
+
+/** Total download size of a model's files (HEAD requests), or null if unknown. */
+export async function modelSize(m, url) {
+  let n = 0;
+  for (const f of modelFiles(m, url)) {
+    const s = await remoteSize(f.url);
+    if (!s) return n || null;
+    n += s;
+  }
+  return n;
+}
+
+/** The extra files of ``m`` as {name: bytes}, downloaded / cached / checked like the main file. */
+export async function fetchExtras(m, { onProgress = null, onStatus = null } = {}) {
+  const out = {};
+  for (const f of m.extra_files || []) {
+    out[f.name] = await fetchModel(f.url, { sha256: f.sha256, onProgress: (g, t) => onProgress?.(f.name, g, t), onStatus });
+  }
+  return out;
 }

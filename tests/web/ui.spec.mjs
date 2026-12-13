@@ -2,17 +2,17 @@
 // benchmark, language switch, offline use. Models are ones the browser fetches
 // directly (Hugging Face / GitHub raw), so no export is needed.
 import { test, expect } from "@playwright/test";
-import { FIXTURE, openApp, watchErrors } from "./helpers.mjs";
+import { FIXTURE, fixture, openApp, waitForApp, watchErrors } from "./helpers.mjs";
 
 test("compare mode runs two models on the same frame", async ({ page }) => {
   const errors = watchErrors(page);
   await openApp(page, "#model=yunet_n&vs=mobilenetv4_conv_small");
   await expect(page.locator("#compare")).toHaveClass(/active/);
   await page.click("#start"); // loads slot A, then slot B, on the sample video
-  await page.waitForFunction(() => window.mlmcLast && window.mlmcLastB, null, { timeout: 150_000 });
+  await waitForApp(page, () => window.mlmcLast && window.mlmcLastB, 150_000);
   await page.evaluate(() => { window.mlmcLast = window.mlmcLastB = null; });
   await page.setInputFiles("#media-file", FIXTURE);
-  await page.waitForFunction(() => window.mlmcLast && window.mlmcLastB, null, { timeout: 60_000 });
+  await waitForApp(page, () => window.mlmcLast && window.mlmcLastB, 60_000);
   expect(await page.evaluate(() => [window.mlmcLast.kind, window.mlmcLastB.kind])).toEqual(["faces", "classes"]);
   await expect(page.locator("#results .res-col")).toHaveCount(2);
   await expect(page.locator("#thr-list label")).toHaveCount(1); // YuNet has a threshold, the classifier none
@@ -31,11 +31,11 @@ test("benchmark measures a model and copies a Markdown table", async ({ page, co
   const errors = watchErrors(page);
   await openApp(page, "#bench");
   await expect(page.locator("#bench")).toBeVisible();
-  await page.waitForFunction(() => document.querySelectorAll("#bench-models input").length > 0);
+  await waitForApp(page, () => document.querySelectorAll("#bench-models input").length > 0);
   await page.click("#bench-none");
   await page.check("#bench-models input[value=yunet_n]");
   await page.click("#bench-run");
-  await page.waitForFunction(() => window.mlmcBench, null, { timeout: 150_000 });
+  await waitForApp(page, () => window.mlmcBench, 150_000);
   const rows = await page.evaluate(() => window.mlmcBench.rows);
   expect(rows).toHaveLength(1);
   expect(rows[0].error).toBeUndefined();
@@ -66,7 +66,7 @@ test("works offline once a model has been run", async ({ page, context }) => {
   const errors = watchErrors(page);
   await openApp(page, "#model=yunet_n");
   await page.click("#start");
-  await page.waitForFunction(() => window.mlmcLast?.kind === "faces", null, { timeout: 150_000 });
+  await waitForApp(page, () => window.mlmcLast?.kind === "faces", 150_000);
   await page.click("#open-settings");
   await page.click("#off-prepare");
   await expect(page.locator("#off-status")).toHaveText(/✓.*✓.*1 /, { timeout: 60_000 });
@@ -79,7 +79,7 @@ test("works offline once a model has been run", async ({ page, context }) => {
   expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
   await expect(page.locator("#offline-chip")).toBeVisible();
   await page.click("#start");
-  await page.waitForFunction(() => window.mlmcLast?.kind === "faces", null, { timeout: 60_000 });
+  await waitForApp(page, () => window.mlmcLast?.kind === "faces", 60_000);
   expect(await page.evaluate(() => window.mlmcLast.items.length)).toBeGreaterThan(0);
   // a model that was never downloaded is greyed out and refuses to load
   await page.click(`#tasks button:has-text("Classify"), #tasks button:has-text("分類")`);
@@ -87,5 +87,20 @@ test("works offline once a model has been run", async ({ page, context }) => {
   await page.locator(".model-card.unavailable").first().click();
   await expect(page.locator("#toast")).toContainText(/Offline|オフライン/);
   await context.setOffline(false);
+  expect(errors).toEqual([]);
+});
+
+test("OCR lists the text lines and copies them", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = watchErrors(page);
+  await openApp(page, "#model=ppocrv6_tiny");
+  await page.setInputFiles("#media-file", fixture("ocr_text.png"));
+  await page.click(".model-card.active");
+  await waitForApp(page, () => window.mlmcLast?.kind === "text", 150_000);
+  await expect(page.locator("#results .ocr-lines li")).toHaveCount(6);
+  await page.click("#results .copy-text");
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text.split("\n")).toHaveLength(6);
+  expect(text).toContain("Slanted text 45 km/h");
   expect(errors).toEqual([]);
 });
