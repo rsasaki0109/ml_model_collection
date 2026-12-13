@@ -2,6 +2,8 @@
 // does) and keep it in the browser's Cache Storage so it downloads once.
 
 const CACHE = "mlmc-models-v1";
+const RUNTIME_CACHE = "mlmc-runtime-v1"; // shared with coi-sw.js
+const SHELL_CACHE = "mlmc-shell-v1";     // shared with coi-sw.js
 
 async function sha256Hex(buf) {
   if (!crypto?.subtle) return null; // not a secure context (plain http on a LAN IP)
@@ -51,7 +53,9 @@ export async function fetchModel(url, { sha256 = null, onProgress = null, onStat
   }
   if (cache) {
     try {
-      await cache.put(url, new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+      await cache.put(url, new Response(bytes, {
+        headers: { "content-type": "application/octet-stream", "content-length": String(bytes.byteLength) },
+      }));
     } catch (e) {
       console.warn("could not cache model (storage quota?)", e);
     }
@@ -100,5 +104,41 @@ export async function remoteSize(url) {
     return r.ok && n > 0 ? n : null;
   } catch {
     return null;
+  }
+}
+
+/** Saved models: {count, bytes}. */
+export async function modelCacheStats() {
+  try {
+    const c = await caches.open(CACHE);
+    let bytes = 0;
+    const keys = await c.keys();
+    for (const k of keys) {
+      const r = await c.match(k);
+      const n = Number(r.headers.get("content-length"));
+      bytes += n > 0 ? n : (await r.blob()).size;
+    }
+    return { count: keys.length, bytes };
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
+/** Store the ONNX Runtime files for offline use (the service worker serves them). */
+export async function cacheRuntime(urls) {
+  const c = await caches.open(RUNTIME_CACHE);
+  for (const u of urls) if (!(await c.match(u))) await c.add(new Request(u, { mode: "cors" }));
+}
+
+/** {runtime, shell}: whether the runtime files and the app shell are stored. */
+export async function offlineState(runtimeUrls) {
+  try {
+    const r = await caches.open(RUNTIME_CACHE);
+    const runtime = (await Promise.all(runtimeUrls.map((u) => r.match(u)))).every(Boolean);
+    const sh = await caches.open(SHELL_CACHE);
+    const shell = !!(await sh.match("index.html", { ignoreSearch: true }) || await sh.match("./"));
+    return { runtime, shell };
+  } catch {
+    return { runtime: false, shell: false };
   }
 }

@@ -39,10 +39,11 @@ button { cursor: pointer; }
 }
 .brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; min-width: 0; }
 .brand .logo { font-size: 26px; }
-.brand b { display: block; font-size: 1.02rem; letter-spacing: .01em; }
+.brand b { display: block; font-size: 1.02rem; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand small { display: block; color: var(--muted); font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.brand > span:last-child { min-width: 0; }
-.top-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.brand > span:last-child { min-width: 0; overflow: hidden; }
+.top-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
+@media (max-width: 520px) { .top-actions { gap: 6px; } .brand .logo { font-size: 22px; } }
 .pill-btn, .icon-btn {
   border: 1px solid var(--line); background: var(--surface); border-radius: 999px;
   min-height: 40px; min-width: 40px; padding: 0 12px; display: inline-grid; place-items: center;
@@ -252,3 +253,15 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); }
   #bench-table th:nth-child(n+4), #bench-table td.mono:nth-child(n+4) { display: none; }
   #bench-table td, #bench-table th { padding: 6px 5px; }
 }
+
+/* --- offline / install ------------------------------------------------------ */
+.offline-chip {
+  align-self: center; font-size: .78rem; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--warn); color: var(--warn); background: rgba(251, 191, 36, .08); white-space: nowrap;
+}
+.settings .small { font-size: .82rem; margin: 0; }
+.settings #off-status { word-break: break-word; }
+.settings .install-btn { border-color: var(--accent) !important; }
+.model-card.unavailable { opacity: .55; }
+.model-card.unavailable .hint { color: var(--warn); }
+@media (display-mode: standalone) { .topbar { padding-top: calc(10px + env(safe-area-inset-top)); } }
