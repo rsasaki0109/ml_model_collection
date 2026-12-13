@@ -1,0 +1,210 @@
+"""Generate the in-browser demo's model catalog (web/catalog.json).
+
+The browser demo (web/, ONNX Runtime Web on WebAssembly or WebGPU) needs, per
+model: which JavaScript runner ports its Python pre/post-processing, the
+runner's settings, and where the ONNX file can be fetched from. Everything
+except the runner mapping below comes from model.yaml, so the demo never
+drifts from the curated metadata:
+
+    python tools/build_web_catalog.py          # rewrite web/catalog.json
+    python tools/build_web_catalog.py --check  # exit 1 if it is out of date (CI)
+    python tools/build_web_catalog.py --stage web/models  # copy fetched bundled models for serving
+
+Where the browser gets each ONNX file, in order of preference:
+
+1. ``url``: the artifact URL from model.yaml, when its host answers
+   cross-origin fetch() (Hugging Face, raw.githubusercontent.com).
+2. ``site_path``: models listed in BUNDLE are fetched / exported by the
+   GitHub Pages workflow (.github/workflows/pages.yml) with
+   tools/fetch_model.py and served next to the page — GitHub release assets
+   have no CORS headers, and exported models have no upstream URL at all.
+3. A file from disk: run tools/fetch_model.py and pick
+   ``<task>/<model>/weights/<file>.onnx`` in the page (always possible).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.mlmc import REPO_ROOT  # noqa: E402
+from tools.mlmc.catalog import all_models  # noqa: E402
+from tools.mlmc.detection import COCO80  # noqa: E402
+from tools.mlmc.licenses import category  # noqa: E402
+from tools.mlmc.pose import COCO17, SKELETON  # noqa: E402
+
+OUT = REPO_ROOT / "web" / "catalog.json"
+CLASSNAMES_SRC = REPO_ROOT / "tools" / "mlmc" / "data" / "imagenet_classnames.txt"
+CLASSNAMES_OUT = REPO_ROOT / "web" / "data" / "imagenet_classnames.txt"
+
+# Hosts that answer cross-origin fetch() with Access-Control-Allow-Origin.
+# (github.com release downloads do not.)
+CORS_HOSTS = ("huggingface.co", "raw.githubusercontent.com")
+
+# model name -> (JS runner in web/js/runners.js, settings not in model.yaml).
+# Settings mirror the Python runner defaults; ``max_side`` caps the input of
+# dynamic-shape graphs so that phones stay responsive (the Python tools run
+# them at source resolution).
+WEB_RUNNERS: dict[str, tuple[str, dict]] = {
+    # image classification (timm-style transform; size / crop_pct from model.yaml)
+    "mobilenetv4_conv_small": ("timm_classifier", {}),
+    "mobilenetv4_conv_medium": ("timm_classifier", {}),
+    "repvit_m1_1": ("timm_classifier", {}),
+    # object detection
+    "dfine_n": ("hf_detr", {"score_thr": 0.5}),
+    "dfine_s": ("hf_detr", {"score_thr": 0.5}),
+    "rtdetr_r18vd": ("hf_detr", {"score_thr": 0.5}),
+    "yolox_s": ("yolox", {"score_thr": 0.35, "iou_thr": 0.45}),
+    "yolo26n": ("yolo_e2e", {"score_thr": 0.35}),
+    # face detection
+    "yunet_n": ("yunet", {"score_thr": 0.6, "nms_iou": 0.3, "max_side": 1280}),
+    # pose estimation
+    "yolo26n_pose": ("yolo_e2e_pose", {"score_thr": 0.3}),
+    # depth estimation
+    "depth_anything_v2_small": ("hf_depth", {}),
+    "moge2_vits": ("moge2", {"num_tokens": 1800, "max_side": 512}),
+    # background removal
+    "rvm_mobilenetv3": ("rvm", {"max_side": 1280}),
+    # Not listed: BiRefNet-lite (1024 px Swin graph, > 10 min per image on 4-thread
+    # WebAssembly) and BEN2-Base (float16 graph, no WebAssembly kernels; untested on WebGPU).
+}
+
+
+# Models the Pages workflow fetches with tools/fetch_model.py and serves at
+# models/<name>/<file>. Kept to files < 100 MB whose fetch needs only
+# torch / transformers / timm (no AGPL exporter, no upstream repo checkout).
+BUNDLE = ("yolox_s", "dfine_n", "dfine_s", "rtdetr_r18vd", "yolo26n_pose",
+          "depth_anything_v2_small", "repvit_m1_1", "rvm_mobilenetv3")
+
+
+def browser_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    return url if urlparse(url).hostname in CORS_HOSTS else None
+
+
+def entry(m) -> dict:
+    runner, settings = WEB_RUNNERS[m.name]
+    art = m.meta["artifacts"]["onnx"]
+    lic = m.meta.get("license", {})
+    w = lic.get("weights", {}).get("spdx")
+    c = lic.get("code", {}).get("spdx")
+    url = browser_url(art.get("url")) if art.get("fetch") == "download" else None
+    e = {
+        "name": m.name,
+        "display_name": m.display_name,
+        "task": m.task,
+        "summary": m.meta.get("summary", ""),
+        "runner": runner,
+        "settings": settings,
+        "input_shape": art["input_shape"],
+        "file": art["file"],
+        "url": url,
+        "sha256": art.get("sha256") if url else None,
+        "site_path": f"models/{m.name}/{art['file']}" if m.name in BUNDLE and not url else None,
+        "fetch": art.get("fetch"),
+        "license": {"code": c, "weights": w, "weights_category": category(w)},
+        "source": m.meta.get("source", {}).get("repository"),
+        "page": f"{m.task}/{m.name}",
+    }
+    if "classification" in m.meta:
+        e["settings"] = {**m.meta["classification"], **settings}
+    return e
+
+
+def build() -> dict[Path, str]:
+    models = {m.name: m for m in all_models()}
+    missing = sorted((set(WEB_RUNNERS) | set(BUNDLE)) - set(models))
+    if missing:
+        raise SystemExit(f"WEB_RUNNERS names unknown models: {missing}")
+    entries = [entry(m) for m in all_models() if m.name in WEB_RUNNERS]
+    catalog = {
+        "_generated_by": "tools/build_web_catalog.py (do not edit by hand)",
+        "labels": {"coco80": list(COCO80), "coco17": list(COCO17),
+                   "coco17_skeleton": [list(p) for p in SKELETON]},
+        "models": entries,
+    }
+    return {
+        OUT: json.dumps(catalog, indent=1, ensure_ascii=False) + "\n",
+        CLASSNAMES_OUT: CLASSNAMES_SRC.read_text(encoding="utf-8"),
+    }
+
+
+def bundled() -> list[str]:
+    """Names the Pages workflow has to fetch (BUNDLE minus CORS-reachable ones)."""
+    return [e["name"] for e in json.loads(build()[OUT])["models"] if e["site_path"]]
+
+
+def stage(dest: Path) -> None:
+    """Copy the bundled models' fetched artifacts to ``dest/<name>/<file>``.
+
+    float64 parts of a graph are moved to float32 on the way
+    (tools/mlmc/export.py ``patch_for_web``), because ONNX Runtime Web has no
+    float64 kernels; ``dest/<name>/provenance.json`` records the source file's
+    SHA-256 and every change.
+    """
+    from tools.fetch_model import sha256
+    from tools.mlmc.catalog import get_model
+    from tools.mlmc.export import patch_for_web
+
+    for name in bundled():
+        m = get_model(name)
+        src = m.artifact_path("onnx")
+        if not src.exists():
+            raise SystemExit(f"{name}: {src.relative_to(REPO_ROOT)} missing; run tools/fetch_model.py {name}")
+        dst = dest / name / src.name
+        changes = patch_for_web(src, dst)
+        if not changes:
+            shutil.copyfile(src, dst)  # keep the exact bytes
+        record = {
+            "model": name,
+            "source_file": str(src.relative_to(REPO_ROOT)).replace("\\", "/"),
+            "source_sha256": sha256(src),
+            "served_sha256": sha256(dst),
+            "web_changes": changes,
+            "staged_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        }
+        upstream = src.parent / "provenance.json"
+        if upstream.exists():
+            record["source_provenance"] = json.loads(upstream.read_text(encoding="utf-8"))
+        (dst.parent / "provenance.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+        print(f"[{name}] -> {dst} ({len(changes)} float64 -> float32 changes)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--list-bundled", action="store_true",
+                    help="print the model names the Pages workflow fetches, then exit")
+    ap.add_argument("--stage", type=Path, metavar="DIR",
+                    help="copy the bundled models' fetched ONNX files into DIR, then exit")
+    args = ap.parse_args()
+    if args.stage:
+        stage(args.stage)
+        return
+    if args.list_bundled:
+        print(" ".join(bundled()))
+        return
+    stale = []
+    for path, text in build().items():
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            stale.append(path)
+            if not args.check:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8", newline="\n")
+    if args.check and stale:
+        print("out of date:", *[p.relative_to(REPO_ROOT) for p in stale])
+        sys.exit(1)
+    print("updated:" if stale else "up to date", *[p.relative_to(REPO_ROOT) for p in stale])
+
+
+if __name__ == "__main__":
+    main()

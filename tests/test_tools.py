@@ -168,3 +168,43 @@ def test_imresize_matlab():
     img = np.full((40, 48, 3), 77, np.uint8)
     out = imresize_matlab(img, 0.25)
     assert out.shape == (10, 12, 3) and (out == 77).all()
+
+
+def test_web_catalog():
+    import json
+    import re
+    from urllib.parse import urlparse
+
+    from tools import build_web_catalog as web
+    js = (web.REPO_ROOT / "web" / "js" / "runners.js").read_text(encoding="utf-8")
+    block = js[js.index("export const RUNNERS = {"):]
+    block = block[:block.index("};")]
+    js_runners = set(re.findall(r"^\s+(\w+):", block, re.M))
+    cat = json.loads(web.build()[web.OUT])
+    for e in cat["models"]:
+        assert e["runner"] in js_runners, e["name"]
+        if e["url"]:  # the browser can only fetch from hosts that send CORS headers
+            assert urlparse(e["url"]).hostname in web.CORS_HOSTS and e["sha256"], e["name"]
+        assert not (e["url"] and e["site_path"]), e["name"]
+    assert set(web.bundled()) <= set(web.BUNDLE)
+    assert len(cat["labels"]["coco80"]) == 80 and len(cat["labels"]["coco17"]) == 17
+
+
+def test_patch_for_web(tmp_path):
+    onnx = pytest.importorskip("onnx")
+    from onnx import TensorProto, helper
+
+    from tools.mlmc.export import patch_for_web
+    g = helper.make_graph(
+        [helper.make_node("Cast", ["x"], ["xd"], to=TensorProto.DOUBLE),
+         helper.make_node("Constant", [], ["c"], value=helper.make_tensor("c", TensorProto.DOUBLE, [1], [2.0])),
+         helper.make_node("Mul", ["xd", "c"], ["yd"]),
+         helper.make_node("Cast", ["yd"], ["y"], to=TensorProto.FLOAT)],
+        "g", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])])
+    src, dst = tmp_path / "a.onnx", tmp_path / "b.onnx"
+    onnx.save(helper.make_model(g), src)
+    assert len(patch_for_web(src, dst)) == 2  # the Cast to DOUBLE and the DOUBLE constant
+    m = onnx.load(dst)
+    assert all(a.i != TensorProto.DOUBLE for n in m.graph.node for a in n.attribute if a.name == "to")
+    onnx.checker.check_model(m)

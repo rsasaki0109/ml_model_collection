@@ -158,3 +158,50 @@ def patch_for_ort(path: Path) -> list[str]:
         model.graph.node.extend(nodes)
         onnx.save(model, str(path))
     return changes
+
+
+def patch_for_web(src: Path, dst: Path) -> list[str]:
+    """Copy ``src`` to ``dst`` with float64 computation moved to float32.
+
+    ONNX Runtime Web (WebAssembly / WebGPU) has no float64 kernels for most
+    operators, e.g. the Cast-to-DOUBLE nodes transformers emits for its
+    sin-cos position embeddings. Every Cast to DOUBLE becomes a Cast to
+    FLOAT and float64 constants / initializers become float32, so the whole
+    float64 branch runs in float32 (as the original research code does).
+    Used only for the copy served to the in-browser demo
+    (``tools/build_web_catalog.py --stage``); the measured artifact is
+    unchanged. Returns a list of what was changed.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, numpy_helper
+
+    model = onnx.load(str(src))
+    changes = []
+
+    def to_f32(t):
+        arr = numpy_helper.to_array(t).astype(np.float32)
+        t.CopyFrom(numpy_helper.from_array(arr, t.name))
+
+    for init in model.graph.initializer:
+        if init.data_type == TensorProto.DOUBLE:
+            to_f32(init)
+            changes.append(f"initializer {init.name}: DOUBLE -> FLOAT")
+    for node in model.graph.node:
+        for a in node.attribute:
+            if node.op_type == "Cast" and a.name == "to" and a.i == TensorProto.DOUBLE:
+                a.i = TensorProto.FLOAT
+                changes.append(f"Cast {node.name}: to DOUBLE -> FLOAT")
+            elif a.type == onnx.AttributeProto.TENSOR and a.t.data_type == TensorProto.DOUBLE:
+                to_f32(a.t)
+                changes.append(f"{node.op_type} {node.name}: {a.name} DOUBLE -> FLOAT")
+            elif node.op_type in ("RandomNormal", "RandomUniform", "EyeLike", "RandomNormalLike",
+                                  "RandomUniformLike") and a.name == "dtype" and a.i == TensorProto.DOUBLE:
+                a.i = TensorProto.FLOAT
+                changes.append(f"{node.op_type} {node.name}: dtype DOUBLE -> FLOAT")
+    for vi in list(model.graph.value_info) + list(model.graph.input) + list(model.graph.output):
+        if vi.type.tensor_type.elem_type == TensorProto.DOUBLE:
+            vi.type.tensor_type.elem_type = TensorProto.FLOAT
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    onnx.save(model, str(dst))
+    return changes

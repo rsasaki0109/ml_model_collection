@@ -12,3 +12,4 @@ jobs:
       - run: python -m pytest -q tests
       - run: python tools/validate.py
       - run: python tools/build_readme.py --check
+      - run: python tools/build_web_catalog.py --check

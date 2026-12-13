@@ -1,0 +1,236 @@
+// Image helpers shared by the runners: canvas resampling, NCHW tensors,
+// NMS, bilinear upsampling of model outputs and colour maps.
+//
+// Resampling uses the browser's canvas (imageSmoothingQuality "high"), not
+// OpenCV / PIL as the Python runners do, so outputs can differ slightly from
+// the numbers measured in this repo.
+
+function makeCanvas(w, h) {
+  if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/** Draw ``src`` (or its region ``crop`` = [sx, sy, sw, sh]) into a w x h canvas; return ImageData. */
+export function resample(src, w, h, crop = null, { fill = null, dx = 0, dy = 0, dw = w, dh = h } = {}) {
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  if (crop) ctx.drawImage(src, crop[0], crop[1], crop[2], crop[3], dx, dy, dw, dh);
+  else ctx.drawImage(src, dx, dy, dw, dh);
+  return ctx.getImageData(0, 0, w, h);
+}
+
+/**
+ * RGBA ImageData -> Float32Array in NCHW order.
+ * value = (pixel * scale - mean[c]) / std[c]; ``bgr`` swaps the channel order.
+ */
+export function toCHW(img, { scale = 1 / 255, mean = [0, 0, 0], std = [1, 1, 1], bgr = false } = {}) {
+  const { width: w, height: h, data } = img;
+  const n = w * h;
+  const out = new Float32Array(3 * n);
+  const order = bgr ? [2, 1, 0] : [0, 1, 2];
+  for (let c = 0; c < 3; c++) {
+    const src = order[c];
+    const m = mean[c], s = std[c], o = c * n;
+    for (let i = 0; i < n; i++) out[o + i] = (data[4 * i + src] * scale - m) / s;
+  }
+  return out;
+}
+
+/** Keep the aspect ratio, pad to size x size with grey 114 (tools/mlmc/detection.py letterbox). */
+export function letterbox(src, W, H, size, center) {
+  const r = Math.min(size / H, size / W);
+  const nw = Math.round(W * r), nh = Math.round(H * r);
+  const px = center ? Math.floor((size - nw) / 2) : 0;
+  const py = center ? Math.floor((size - nh) / 2) : 0;
+  const img = resample(src, size, size, null, { fill: "rgb(114,114,114)", dx: px, dy: py, dw: nw, dh: nh });
+  return { img, r, px, py };
+}
+
+function iou(a, b) {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[2], b[2]), y2 = Math.min(a[3], b[3]);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter;
+  return ua > 0 ? inter / ua : 0;
+}
+
+/** Greedy NMS (as cv2.dnn.NMSBoxes). boxes: array of [x1, y1, x2, y2]. Returns kept indices. */
+export function nms(boxes, scores, iouThr, classes = null) {
+  const order = scores.map((s, i) => i).sort((a, b) => scores[b] - scores[a]);
+  const keep = [];
+  for (const i of order) {
+    let ok = true;
+    for (const k of keep) {
+      if (classes && classes[k] !== classes[i]) continue;
+      if (iou(boxes[i], boxes[k]) > iouThr) { ok = false; break; }
+    }
+    if (ok) keep.push(i);
+  }
+  return keep;
+}
+
+/** Bilinear resize of a single-channel map (cv2.INTER_LINEAR, half-pixel centres). */
+export function resizeBilinear(src, sw, sh, dw, dh) {
+  const out = new Float32Array(dw * dh);
+  const fx = sw / dw, fy = sh / dh;
+  for (let y = 0; y < dh; y++) {
+    let sy = (y + 0.5) * fy - 0.5;
+    sy = Math.min(Math.max(sy, 0), sh - 1);
+    const y0 = Math.floor(sy), y1 = Math.min(y0 + 1, sh - 1), wy = sy - y0;
+    for (let x = 0; x < dw; x++) {
+      let sx = (x + 0.5) * fx - 0.5;
+      sx = Math.min(Math.max(sx, 0), sw - 1);
+      const x0 = Math.floor(sx), x1 = Math.min(x0 + 1, sw - 1), wx = sx - x0;
+      const a = src[y0 * sw + x0], b = src[y0 * sw + x1];
+      const c = src[y1 * sw + x0], d = src[y1 * sw + x1];
+      out[y * dw + x] = (a * (1 - wx) + b * wx) * (1 - wy) + (c * (1 - wx) + d * wx) * wy;
+    }
+  }
+  return out;
+}
+
+/** Value at quantile q (0..1) of the finite entries, by sorting a subsample. */
+export function quantile(v, q) {
+  const step = Math.max(1, Math.floor(v.length / 20000));
+  const s = [];
+  for (let i = 0; i < v.length; i += step) if (Number.isFinite(v[i])) s.push(v[i]);
+  if (!s.length) return 0;
+  s.sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))];
+}
+
+// Inferno colour map, 9 anchors (matplotlib), linearly interpolated.
+const INFERNO = [
+  [0, 0, 4], [31, 12, 72], [85, 15, 109], [136, 34, 106], [186, 54, 85],
+  [227, 89, 51], [249, 140, 10], [249, 201, 50], [252, 255, 164],
+];
+
+export function inferno(t) {
+  const x = Math.min(Math.max(t, 0), 1) * (INFERNO.length - 1);
+  const i = Math.min(Math.floor(x), INFERNO.length - 2), f = x - i;
+  const a = INFERNO[i], b = INFERNO[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+/** Deterministic per-label colour (same idea as tools/mlmc/detection.py _color). */
+export function labelColor(label) {
+  let h = 0;
+  for (const ch of label) h += ch.charCodeAt(0);
+  return `hsl(${(h * 47 * 2) % 360} 90% 55%)`;
+}
+
+/** IEEE half -> float (for float16 outputs when Float16Array is unavailable). */
+export function halfToFloat(h) {
+  const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+  if (e === 0) return s * 2 ** -14 * (f / 1024);
+  if (e === 31) return f ? NaN : s * Infinity;
+  return s * 2 ** (e - 15) * (1 + f / 1024);
+}
+
+/** ort.Tensor data as Float32Array, whatever its float type. */
+export function tensorFloat(t) {
+  const d = t.data;
+  if (d instanceof Float32Array) return d;
+  if (t.type === "float16" && d instanceof Uint16Array) return Float32Array.from(d, halfToFloat);
+  return Float32Array.from(d, Number);
+}
+
+// --- PIL-compatible resampling (Image.resize with BICUBIC / BILINEAR) ---------
+// Separable convolution with the filter support widened by the downscale
+// factor (antialiasing), horizontal pass then vertical, 8-bit rounding in
+// between, as Pillow's ImagingResample does. Used where the Python runner
+// resizes with PIL (timm-style classification), so the browser matches it.
+
+const PIL_FILTERS = {
+  bicubic: {
+    support: 2,
+    f(x) {
+      const a = -0.5;
+      x = Math.abs(x);
+      if (x < 1) return ((a + 2) * x - (a + 3)) * x * x + 1;
+      if (x < 2) return (((x - 5) * x + 8) * x - 4) * a;
+      return 0;
+    },
+  },
+  bilinear: { support: 1, f: (x) => Math.max(0, 1 - Math.abs(x)) },
+};
+
+function pilCoeffs(inSize, outSize, filter) {
+  const scale = inSize / outSize, fs = Math.max(scale, 1), support = filter.support * fs;
+  const taps = [];
+  for (let x = 0; x < outSize; x++) {
+    const center = (x + 0.5) * scale;
+    const x0 = Math.max(0, Math.trunc(center - support + 0.5));
+    const x1 = Math.min(inSize, Math.trunc(center + support + 0.5));
+    const w = [];
+    let sum = 0;
+    for (let j = x0; j < x1; j++) {
+      const v = filter.f((j - center + 0.5) / fs);
+      w.push(v);
+      sum += v;
+    }
+    taps.push({ x0, w: w.map((v) => (sum ? v / sum : 0)) });
+  }
+  return taps;
+}
+
+const clamp8 = (v) => (v <= 0 ? 0 : v >= 255 ? 255 : Math.round(v));
+
+/** Resize RGBA ImageData-like {width, height, data} to dw x dh like PIL; returns {width, height, data}. */
+export function pilResize(img, dw, dh, kind = "bicubic") {
+  const filter = PIL_FILTERS[kind];
+  const { width: sw, height: sh, data: src } = img;
+  const tmp = new Uint8ClampedArray(dw * sh * 4);
+  const hx = pilCoeffs(sw, dw, filter);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const { x0, w } = hx[x];
+      let r = 0, g = 0, b = 0;
+      for (let k = 0; k < w.length; k++) {
+        const o = 4 * (y * sw + x0 + k);
+        r += src[o] * w[k]; g += src[o + 1] * w[k]; b += src[o + 2] * w[k];
+      }
+      const o = 4 * (y * dw + x);
+      tmp[o] = clamp8(r); tmp[o + 1] = clamp8(g); tmp[o + 2] = clamp8(b); tmp[o + 3] = 255;
+    }
+  }
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  const vy = pilCoeffs(sh, dh, filter);
+  for (let y = 0; y < dh; y++) {
+    const { x0: y0, w } = vy[y];
+    for (let x = 0; x < dw; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let k = 0; k < w.length; k++) {
+        const o = 4 * ((y0 + k) * dw + x);
+        r += tmp[o] * w[k]; g += tmp[o + 1] * w[k]; b += tmp[o + 2] * w[k];
+      }
+      const o = 4 * (y * dw + x);
+      out[o] = clamp8(r); out[o + 1] = clamp8(g); out[o + 2] = clamp8(b); out[o + 3] = 255;
+    }
+  }
+  return { width: dw, height: dh, data: out };
+}
+
+/** Crop an RGBA image {width, height, data} to [left, top, w, h] (in-bounds). */
+export function cropImage(img, left, top, w, h) {
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const s = 4 * ((top + y) * img.width + left);
+    out.set(img.data.subarray(s, s + 4 * w), 4 * y * w);
+  }
+  return { width: w, height: h, data: out };
+}
+
+/** Full-resolution RGBA pixels of a drawable source. */
+export function pixels(src, W, H) {
+  return resample(src, W, H);
+}

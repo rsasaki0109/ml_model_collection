@@ -6,3 +6,5 @@ __pycache__/
 # per-model inference outputs (reproduce with tools/run_video.py)
 outputs/
 dist/
+# models served next to the in-browser demo (copied by the Pages workflow)
+web/models/

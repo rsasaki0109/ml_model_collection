@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ml_model_collection — run the models in your browser</title>
+<meta name="description" content="Run the collection's ONNX models on your own phone or PC with ONNX Runtime Web (WebAssembly / WebGPU). Nothing is uploaded.">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Register the cross-origin-isolation service worker (multi-threaded WASM), reload once.
+  (function () {
+    var q = new URLSearchParams(location.search);
+    if (window.crossOriginIsolated || !window.isSecureContext || !("serviceWorker" in navigator) || q.get("coi") === "0") return;
+    navigator.serviceWorker.register("coi-sw.js").then(function (reg) {
+      if (sessionStorage.getItem("coi-reloaded")) return;
+      function reload() { sessionStorage.setItem("coi-reloaded", "1"); location.reload(); }
+      if (reg.active && !navigator.serviceWorker.controller) reload();
+      else navigator.serviceWorker.addEventListener("controllerchange", reload, { once: true });
+    }).catch(function (e) { console.warn("service worker not registered", e); });
+  })();
+</script>
+</head>
+<body>
+<header>
+  <h1><a href="https://github.com/rsasaki0109/ml_model_collection">ml_model_collection</a> <span>in your browser</span></h1>
+  <p class="lead">Runs on <b>your</b> device with ONNX Runtime Web — WebAssembly on any phone or PC, WebGPU where available.
+    Images and camera frames never leave the device.</p>
+</header>
+
+<main>
+  <section class="panel controls">
+    <div class="row">
+      <label>Task <select id="task"></select></label>
+      <label>Model <select id="model"></select></label>
+    </div>
+    <div id="model-info" class="info"></div>
+    <div class="row">
+      <label>Backend
+        <select id="backend">
+          <option value="wasm">WebAssembly (CPU)</option>
+          <option value="webgpu">WebGPU (GPU)</option>
+        </select>
+      </label>
+      <button id="load" class="primary">Load model</button>
+      <label class="file-btn">… or open .onnx from disk<input id="onnx-file" type="file" accept=".onnx"></label>
+    </div>
+    <div id="progress" class="progress" hidden><div></div><span></span></div>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row inputs">
+      <button id="src-sample">▶ Sample video</button>
+      <button id="src-camera">📷 Camera</button>
+      <button id="src-flip" hidden>⟲ Switch camera</button>
+      <label class="file-btn">🖼 Photo / video<input id="media-file" type="file" accept="image/*,video/*"></label>
+      <button id="pause" hidden>⏸ Pause</button>
+    </div>
+    <div class="viewer">
+      <canvas id="view" width="1280" height="720"></canvas>
+      <div id="placeholder" class="placeholder">Load a model, then pick an input.</div>
+    </div>
+    <div class="row">
+      <label id="blend-wrap" hidden>Overlay <input id="blend" type="range" min="0" max="1" step="0.05" value="1"></label>
+      <span id="timing" class="timing"></span>
+    </div>
+    <ol id="results" class="results"></ol>
+  </section>
+
+  <section class="panel notes">
+    <h2>Notes</h2>
+    <ul>
+      <li>Models marked <b>⬇</b> download straight from the pinned upstream URL in <code>model.yaml</code>,
+        are checked against its SHA-256, and are cached by the browser (download once).
+        Models marked <b>📦 bundled</b> were fetched / exported by <code>tools/fetch_model.py</code> when this site was built.
+        Every other model: run <code>python tools/fetch_model.py &lt;model&gt;</code> and open
+        <code>&lt;task&gt;/&lt;model&gt;/weights/&lt;file&gt;.onnx</code> with “open .onnx from disk”.</li>
+      <li>Pre/post-processing is a JavaScript port of each model's Python runner (<a href="https://github.com/rsasaki0109/ml_model_collection/tree/main/web">web/js/runners.js</a>).
+        Images are resampled by the browser's canvas rather than OpenCV / PIL, so outputs can differ slightly from the measured numbers in the README.</li>
+      <li>Timing shown here is end-to-end on your device and is <b>not</b> a benchmark record; records come only from <code>tools/benchmark.py</code>.</li>
+      <li>Check each model's weights license (shown above) before using its outputs.</li>
+      <li>Sample video: “Road traffic on Stritarjeva street” by Sounds of Changes,
+        <a href="https://creativecommons.org/licenses/by/3.0">CC BY 3.0</a>, via
+        <a href="https://commons.wikimedia.org/wiki/File:Road_traffic_on_Stritarjeva_street.webm">Wikimedia Commons</a> (trimmed, scaled).</li>
+    </ul>
+    <p class="env" id="env"></p>
+    <button id="clear-cache">Delete cached models</button>
+  </section>
+</main>
+
+<video id="video" playsinline muted loop crossorigin="anonymous" hidden></video>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
