@@ -265,3 +265,10 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); }
 .model-card.unavailable { opacity: .55; }
 .model-card.unavailable .hint { color: var(--warn); }
 @media (display-mode: standalone) { .topbar { padding-top: calc(10px + env(safe-area-inset-top)); } }
+
+/* --- OCR results ----------------------------------------------------------- */
+.ocr-lines { margin: 0; padding-left: 1.6em; display: grid; gap: 4px; width: 100%; }
+.ocr-lines li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.ocr-lines li span { word-break: break-word; user-select: text; }
+.copy-text { border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); border-radius: 8px; padding: 6px 12px; margin-top: 6px; }
+.copy-text:hover { border-color: var(--accent); }

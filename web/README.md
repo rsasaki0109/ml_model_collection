@@ -67,6 +67,7 @@ not comparable to the TensorRT / onnxruntime numbers in `model.yaml`.
 | Pose estimation | YOLO26n-pose | 📦 bundled |
 | Depth estimation | Depth-Anything-V2-S, MoGe-2-S (metric; tap the image to read metres) | 📦 bundled · ⬇ Hugging Face |
 | Background removal | RVM-MobileNetV3 (recurrent: best on video / camera) | 📦 bundled |
+| Text (OCR) | PP-OCRv5-mobile-EN, PP-OCRv6-small (multilingual, Japanese included), PP-OCRv6-tiny | ⬇ Hugging Face (detector, recognizer and dictionary) |
 
 - **⬇ download**: the artifact URL in `model.yaml` is fetched directly when its
   host sends CORS headers (Hugging Face, raw.githubusercontent.com), checked
@@ -114,6 +115,7 @@ on one 1280×720 frame of `assets/demo.mp4`, WebAssembly backend in Chromium:
 | Depth-Anything-V2-S | correlation 0.9999, mean relative difference 0.5 % |
 | MoGe-2-S (512 px input) | correlation 0.9997, median relative difference 0.9 % of metric depth |
 | RVM-MobileNetV3 | alpha identical (max difference 1e-8) |
+| PP-OCRv5-mobile-EN / PP-OCRv6-small / PP-OCRv6-tiny | same text lines, polygons identical or within 1 px, identical text for every line read with confidence ≥ 0.9 (DB contours, min-area rectangle, Clipper unclip, OpenCV-compatible cubic `warpPerspective` and CTC decoding ported to JS) |
 
 Resizing follows the Python runners: PIL-compatible bicubic for the timm-style
 classifiers, OpenCV-compatible `INTER_LINEAR` (fixed-point weights) for the
@@ -135,7 +137,13 @@ and D-FINE-N; it has not been measured on real GPUs here.
 Not in the demo (yet): BiRefNet-lite (its 1024 px Swin graph took over 10
 minutes per image on 4-thread WebAssembly) and BEN2-Base (float16 graph, no
 WebAssembly kernels). Other tasks need ports of more involved post-processing
-(OCR, tracking, captioning, ...).
+(tracking, captioning, ...).
+
+OCR runs the text detector on the whole image (longest side capped at 1920 px),
+then the recognizer on each line, six at a time. On 4-thread WebAssembly a
+1280×720 image with six lines took about 0.45 s with PP-OCRv6-tiny, 1.6 s with
+PP-OCRv6-small and 1.7 s with PP-OCRv5-mobile-EN. The recognized lines are listed
+under the image, with a button that copies them as text.
 
 ## Adding a model
 
@@ -162,6 +170,7 @@ web/
     ├── i18n.js          UI strings (English / Japanese, follows the browser language)
     ├── loader.js        download with progress, SHA-256 check, Cache Storage
     ├── runners.js       JS ports of the Python pre/post-processing
-    ├── render.js        drawing (boxes, faces, skeletons, depth, alpha)
+    ├── ocr.js           PP-OCR port: DB boxes (contours, min-area rect, unclip), crops, CTC decoding
+    ├── render.js        drawing (boxes, faces, skeletons, depth, alpha, text lines)
     └── imgproc.js       resampling (canvas and PIL-compatible), NMS, colour maps
 ```

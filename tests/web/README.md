@@ -6,10 +6,10 @@ that touches `web/`, the web catalog or a runner.
 
 | Spec | Checks |
 |---|---|
-| `parity.spec.mjs` | The JavaScript runners reproduce the Python runners on `fixtures/frame.png` (a 1280×720 frame of `assets/demo.mp4`): same number of detections, matched box IoU ≥ 0.99 and score difference ≤ 0.01, keypoints within 3 px, same top-1 class and top-5 probabilities within 0.01, mask correlation ≥ 0.999. Models: YuNet-n, MobileNetV4-Conv-S, YOLOX-S, YOLO26n-pose, RVM-MobileNetV3. |
-| `ui.spec.mjs` | Compare mode (two models, split results, toggle off), benchmark (one model, Markdown copy), language switch, offline use after "Make available offline" (reload with the network off, run a saved model, unsaved models refused). Desktop and Pixel 7 viewports. |
+| `parity.spec.mjs` | The JavaScript runners reproduce the Python runners on `fixtures/frame.png` (a 1280×720 frame of `assets/demo.mp4`): same number of detections, matched box IoU ≥ 0.99 and score difference ≤ 0.01, keypoints within 3 px, same top-1 class and top-5 probabilities within 0.01, mask correlation ≥ 0.999. Models: YuNet-n, MobileNetV4-Conv-S, YOLOX-S, YOLO26n-pose, RVM-MobileNetV3. The OCR models (PP-OCRv5-mobile-EN, PP-OCRv6-small, PP-OCRv6-tiny) run on `fixtures/ocr_text.png` (English and Japanese lines, one slanted): same lines in the same order, polygon IoU ≥ 0.9, and for every line Python reads with confidence ≥ 0.9 the same text with score difference ≤ 0.05. |
+| `ui.spec.mjs` | Compare mode (two models, split results, toggle off), benchmark (one model, Markdown copy), language switch, offline use after "Make available offline" (reload with the network off, run a saved model, unsaved models refused), OCR (lines listed, copy button puts the text on the clipboard). Desktop and Pixel 7 viewports. |
 
-Every test also fails on any uncaught page error.
+Every test also fails on any uncaught page error, and fails at once with the message when the page shows an error toast (for example a download refused with HTTP 429).
 
 ```bash
 # models the browser cannot download directly are staged as on GitHub Pages
@@ -23,5 +23,5 @@ npx playwright test               # serves the repository root on 127.0.0.1:8765
 ```
 
 The reference outputs in `golden/` come from the Python runners
-(`python tests/web/make_golden.py`, needs onnxruntime and the fetched models);
+(`python tests/web/make_golden.py`, needs onnxruntime, pyclipper for OCR, and the fetched models);
 regenerate them when a runner or the fixture changes, and say so in the pull request.

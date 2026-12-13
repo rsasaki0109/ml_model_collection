@@ -2,15 +2,19 @@
 // same classes, same masks, on the same image (golden files: make_golden.py).
 import fs from "node:fs";
 import { test, expect } from "@playwright/test";
-import { runOnFixture, watchErrors } from "./helpers.mjs";
+import { fixture, runOnFixture, watchErrors } from "./helpers.mjs";
 
-const MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3"];
+const MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
+  "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny"];
 const MIN_IOU = 0.99;       // matched boxes (measured: 1.000 for these models)
 const MAX_DSCORE = 0.01;    // matched scores (measured: <= 0.001)
 const MAX_KPT_PX = 3;       // mean keypoint distance, confident keypoints
 const MIN_CORR = 0.999;     // dense maps (measured: RVM identical)
+const OCR_MIN_IOU = 0.9;    // text-line boxes (measured: within 1-2 px)
+const OCR_SURE = 0.9;       // lines the reference reads with this confidence must read the same
+const OCR_DSCORE = 0.05;    // recognition confidence (measured: <= 0.04)
 
-const golden = (m) => JSON.parse(fs.readFileSync(new URL(`./golden/${m}.json`, import.meta.url), "utf8")).result;
+const golden = (m) => JSON.parse(fs.readFileSync(new URL(`./golden/${m}.json`, import.meta.url), "utf8"));
 
 function iou(a, b) {
   const w = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
@@ -45,11 +49,24 @@ function matchItems(ref, got) {
 for (const model of MODELS) {
   test(`${model} matches the Python runner`, async ({ page }) => {
     const errors = watchErrors(page);
-    const ref = golden(model);
-    const got = await runOnFixture(page, model);
+    const g = golden(model);
+    const ref = g.result;
+    const got = await runOnFixture(page, model, fixture(g.image.replace("fixtures/", "")));
     expect(got.kind).toBe(ref.kind);
 
-    if (ref.kind === "classes") {
+    if (ref.kind === "text") {
+      const bbox = (poly) => [Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])),
+        Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1]))];
+      expect(got.items.map((i) => i.text).length, "number of text lines").toBe(ref.items.length);
+      ref.items.forEach((r, i) => {
+        const m = got.items[i]; // both are in reading order (sorted_boxes)
+        expect(iou(bbox(r.poly), bbox(m.poly)), `box of "${r.text}"`).toBeGreaterThanOrEqual(OCR_MIN_IOU);
+        if (r.score >= OCR_SURE) {
+          expect(m.text, "recognised text").toBe(r.text);
+          expect(Math.abs(m.score - r.score), `confidence of "${r.text}"`).toBeLessThanOrEqual(OCR_DSCORE);
+        }
+      });
+    } else if (ref.kind === "classes") {
       expect(got.items[0].name, "top-1 class").toBe(ref.items[0].name);
       for (const r of ref.items) {
         const g = got.items.find((x) => x.name === r.name);

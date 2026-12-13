@@ -465,6 +465,179 @@
    "page": "face_detection/yunet_n"
   },
   {
+   "name": "ppocrv5_mobile_en",
+   "display_name": "PP-OCRv5-mobile-EN",
+   "task": "ocr",
+   "summary": "PP-OCRv5 mobile detector + English mobile recognizer (2025, official ONNX).",
+   "runner": "ppocr",
+   "settings": {
+    "rec_file": "rec.onnx",
+    "dict_file": "ppocrv5_en_dict.txt",
+    "det_resize": {
+     "resize_long": 960
+    },
+    "db": {
+     "thresh": 0.3,
+     "box_thresh": 0.6,
+     "unclip_ratio": 1.5,
+     "max_candidates": 1000
+    },
+    "rec_image_shape": [
+     3,
+     48,
+     320
+    ],
+    "drop_score": 0.5,
+    "max_side": 1920
+   },
+   "input_shape": [
+    1,
+    3,
+    640,
+    1024
+   ],
+   "file": "det.onnx",
+   "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+   "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+   "site_path": null,
+   "fetch": "download_files",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/PaddlePaddle/PaddleOCR",
+   "page": "ocr/ppocrv5_mobile_en",
+   "extra_files": [
+    {
+     "name": "rec.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/inference.onnx",
+     "sha256": "b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f"
+    },
+    {
+     "name": "ppocrv5_en_dict.txt",
+     "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/ppocr/utils/dict/ppocrv5_en_dict.txt",
+     "sha256": "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6"
+    }
+   ]
+  },
+  {
+   "name": "ppocrv6_small",
+   "display_name": "PP-OCRv6-small",
+   "task": "ocr",
+   "summary": "PP-OCRv6 small (2026): 2.5M-param DB detector + 5.2M-param multilingual CTC recognizer (official ONNX).",
+   "runner": "ppocr",
+   "settings": {
+    "rec_file": "rec.onnx",
+    "dict_file": "ppocrv6_dict.txt",
+    "det_resize": {
+     "limit_type": "min",
+     "limit_side_len": 736
+    },
+    "db": {
+     "thresh": 0.2,
+     "box_thresh": 0.45,
+     "unclip_ratio": 1.4,
+     "max_candidates": 3000
+    },
+    "rec_image_shape": [
+     3,
+     48,
+     320
+    ],
+    "drop_score": 0.5,
+    "max_side": 1920
+   },
+   "input_shape": [
+    1,
+    3,
+    736,
+    1312
+   ],
+   "file": "det.onnx",
+   "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+   "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+   "site_path": null,
+   "fetch": "download_files",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/PaddlePaddle/PaddleOCR",
+   "page": "ocr/ppocrv6_small",
+   "extra_files": [
+    {
+     "name": "rec.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+     "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+     "name": "ppocrv6_dict.txt",
+     "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/ppocr/utils/dict/ppocrv6_dict.txt",
+     "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    }
+   ]
+  },
+  {
+   "name": "ppocrv6_tiny",
+   "display_name": "PP-OCRv6-tiny",
+   "task": "ocr",
+   "summary": "PP-OCRv6 tiny (2026): 0.4M-param DB detector + 1.1M-param CTC recognizer for edge devices (official ONNX).",
+   "runner": "ppocr",
+   "settings": {
+    "rec_file": "rec.onnx",
+    "dict_file": "ppocrv6_tiny_dict.txt",
+    "det_resize": {
+     "limit_type": "min",
+     "limit_side_len": 736
+    },
+    "db": {
+     "thresh": 0.2,
+     "box_thresh": 0.4,
+     "unclip_ratio": 1.4,
+     "max_candidates": 3000
+    },
+    "rec_image_shape": [
+     3,
+     48,
+     320
+    ],
+    "drop_score": 0.5,
+    "max_side": 1920
+   },
+   "input_shape": [
+    1,
+    3,
+    736,
+    1312
+   ],
+   "file": "det.onnx",
+   "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+   "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+   "site_path": null,
+   "fetch": "download_files",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/PaddlePaddle/PaddleOCR",
+   "page": "ocr/ppocrv6_tiny",
+   "extra_files": [
+    {
+     "name": "rec.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30/inference.onnx",
+     "sha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+    },
+    {
+     "name": "ppocrv6_tiny_dict.txt",
+     "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/ppocr/utils/dict/ppocrv6_tiny_dict.txt",
+     "sha256": "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd"
+    }
+   ]
+  },
+  {
    "name": "mobilenetv4_conv_medium",
    "display_name": "MobileNetV4-Conv-M",
    "task": "image_classification",

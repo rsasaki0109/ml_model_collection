@@ -12,6 +12,7 @@
 import {
   cropImage, cv2ResizeLinear, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
 } from "./imgproc.js";
+import { PPOCR } from "./ocr.js";
 
 const IMAGENET_MEAN = [0.485, 0.456, 0.406];
 const IMAGENET_STD = [0.229, 0.224, 0.225];
@@ -388,6 +389,7 @@ export const RUNNERS = {
   hf_depth: HfDepth,
   moge2: MoGe2,
   rvm: Rvm,
+  ppocr: PPOCR,
 };
 
 export function createRunner(ort, session, model, ctx) {
