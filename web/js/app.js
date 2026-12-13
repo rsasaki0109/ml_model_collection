@@ -4,6 +4,7 @@
 // models (slots A and B) on the same frame, side by side.
 
 import { createRunner } from "./runners.js";
+import { initBench } from "./bench.js";
 import { depthAt, drawResult } from "./render.js";
 import { quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
@@ -32,7 +33,7 @@ const ui = {
   thrList: $("thr-list"), blendWrap: $("blend-wrap"), blend: $("blend"),
   results: $("results"), tasks: $("tasks"), models: $("models"), onnxFile: $("onnx-file"),
   compare: $("compare"), slots: $("slots"),
-  env: $("env"), clearCache: $("clear-cache"), video: $("video"),
+  env: $("env"), clearCache: $("clear-cache"), video: $("video"), openBench: $("open-bench"),
 };
 const viewCtx = ui.view.getContext("2d");
 
@@ -657,6 +658,7 @@ function applyLang() {
     if (state.last) { redraw(); showResults(); }
     setupTuning();
   }
+  bench?.refresh();
   setPaused(state.paused);
 }
 
@@ -719,12 +721,15 @@ function bind() {
     if (d != null) toast(t("res.depthAt", { d: d.toFixed(2) }), { ms: 2000 });
   };
   window.addEventListener("hashchange", () => {
+    if (location.hash === "#bench") { bench?.open(); return; }
     const q = new URLSearchParams(location.hash.slice(1));
     const a = byName(q.get("model")), b = byName(q.get("vs"));
     if (b && !state.compare) { state.selected[1] = b; setCompare(true); }
     if (a && a.name !== state.selected[0]?.name) { state.task = a.task; renderTasks(); selectModel(a, 0); }
   });
 }
+
+let bench = null;
 
 async function main() {
   bind();
@@ -758,6 +763,18 @@ async function main() {
   renderModels();
   applyLang();
   updateEnv();
+  bench = initBench({
+    catalog: state.catalog, classnames: state.classnames, loadOrt, sourceOf, threads,
+    ortVersion: ORT_VERSION, sampleUrl: SAMPLE_VIDEO,
+    isBusy: () => state.loading,
+    pauseMain: () => {
+      const was = state.paused;
+      setPaused(true);
+      return () => { setPaused(was); updateEnv(); renderModels(); };
+    },
+  });
+  ui.openBench.onclick = () => bench.open();
+  if (location.hash === "#bench") bench.open();
   // show the first frame of the sample behind the start card
   ui.video.src = SAMPLE_VIDEO;
   ui.video.addEventListener("loadeddata", () => {

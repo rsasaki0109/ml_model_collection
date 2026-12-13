@@ -311,7 +311,7 @@ Global image descriptors for retrieval / SLAM loop closure; the GIF insets the m
 
 ## Try it in your browser
 
-Run 13 of the models on **your own phone or PC** — object detection, face detection, pose, classification, depth and background removal — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded.
+Run 13 of the models on **your own phone or PC** — object detection, face detection, pose, classification, depth and background removal — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded. Compare two models side by side on the same frame, or press **⏱ Benchmark** to measure how fast each model runs on your device and copy the table.
 
 ```bash
 python -m http.server 8000      # from the repository root, then open http://localhost:8000/web/

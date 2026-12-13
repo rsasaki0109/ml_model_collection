@@ -32,6 +32,20 @@ two slots may be different tasks (e.g. detection vs. pose). The pair is kept in
 the URL, so `#model=dfine_n&vs=yolox_s` is a shareable link; for automated checks,
 slot B's result is exposed as `window.mlmcLastB` next to `window.mlmcLast`.
 
+**Benchmark this device:** *⏱ Benchmark* (or open `…/web/#bench`) runs the chosen
+models on one fixed frame of the sample video (1280×720, t = 1 s), on WebAssembly
+and/or WebGPU, and reports for each: ms per frame (pre-processing + inference +
+post-processing of the JavaScript runner, i.e. what one live-demo frame costs), FPS,
+inference alone, the first run (includes WebGPU shader compilation) and session load
+time. Protocol: the runtime is initialised once untimed per backend, then 2 warm-up
+runs, then timed runs until 10 are done or 8 s have passed (at least 3); the median is
+reported. The default selection is a light set (the smallest model of each task); the
+dialog shows how much still has to be downloaded. *Copy as Markdown* gives a table with
+a device line (editable name, browser, threads, CPUs, WebGPU adapter); *Save JSON*
+keeps every sample. The last result is kept in the browser and exposed as
+`window.mlmcBench`. These numbers measure the browser runtime on that device; they are
+not comparable to the TensorRT / onnxruntime numbers in `model.yaml`.
+
 ## Models
 
 | Task | Models | Where the browser gets the ONNX file |
@@ -123,7 +137,8 @@ web/
 ├── catalog.json         generated from model.yaml (tools/build_web_catalog.py)
 ├── data/                ImageNet class names (copied by the generator)
 └── js/
-    ├── app.js           UI, inputs, model loading, inference loop
+    ├── app.js           UI, inputs, model loading, inference loop, compare mode
+    ├── bench.js         on-device benchmark dialog (#bench)
     ├── i18n.js          UI strings (English / Japanese, follows the browser language)
     ├── loader.js        download with progress, SHA-256 check, Cache Storage
     ├── runners.js       JS ports of the Python pre/post-processing

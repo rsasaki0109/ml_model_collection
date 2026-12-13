@@ -28,6 +28,7 @@
     <span class="logo">🧪</span><span><b>ml_model_collection</b><small data-i18n="tagline"></small></span>
   </a>
   <div class="top-actions">
+    <button id="open-bench" class="pill-btn" data-i18n-title="bench.title"><span aria-hidden="true">⏱</span> <span data-i18n="bench.short"></span></button>
     <button id="lang" class="pill-btn" aria-label="Language">日本語</button>
     <button id="open-settings" class="icon-btn" data-i18n-title="btn.settings">⚙︎</button>
   </div>
@@ -124,6 +125,43 @@
       </ul>
     </fieldset>
     <button class="primary" value="close" data-i18n="btn.close"></button>
+  </form>
+</dialog>
+
+<dialog id="bench">
+  <form method="dialog" class="settings bench">
+    <h2>⏱ <span data-i18n="bench.title"></span></h2>
+    <p class="muted bench-intro" data-i18n="bench.intro"></p>
+    <fieldset>
+      <legend data-i18n="bench.device"></legend>
+      <input id="bench-device" type="text" maxlength="80" autocomplete="off">
+      <p id="bench-env" class="muted mono"></p>
+    </fieldset>
+    <fieldset class="bench-row">
+      <legend data-i18n="set.backend"></legend>
+      <label><input type="checkbox" name="bench-backend" value="wasm" checked> <span data-i18n="set.wasm"></span></label>
+      <label><input type="checkbox" name="bench-backend" value="webgpu"> <span data-i18n="set.webgpu"></span></label>
+    </fieldset>
+    <fieldset>
+      <legend data-i18n="bench.models"></legend>
+      <div id="bench-models" class="bench-models"></div>
+      <div class="bench-row">
+        <button type="button" id="bench-quick" data-i18n="bench.quick"></button>
+        <button type="button" id="bench-all" data-i18n="bench.all"></button>
+        <button type="button" id="bench-none" data-i18n="bench.none"></button>
+        <small id="bench-dl" class="muted"></small>
+      </div>
+    </fieldset>
+    <div class="bench-row">
+      <button type="button" id="bench-run" class="primary" data-i18n="bench.run"></button>
+      <span id="bench-status" class="muted" role="status"></span>
+    </div>
+    <div class="bench-table-wrap"><table id="bench-table"></table></div>
+    <div class="bench-row">
+      <button type="button" id="bench-copy" data-i18n="bench.copy" disabled></button>
+      <button type="button" id="bench-json" data-i18n="bench.json" disabled></button>
+      <button class="primary bench-close" value="close" data-i18n="btn.close"></button>
+    </div>
   </form>
 </dialog>
 
