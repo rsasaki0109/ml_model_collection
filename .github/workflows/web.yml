@@ -23,21 +23,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      BUNDLED: yolox_s yolo26n_pose rvm_mobilenetv3
+      BUNDLED: yolox_s yolo26n_pose rvm_mobilenetv3 dfine_n dwpose_s realesr_general_x4v3 safmn_x4 segformer_b0_ade
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install pyyaml numpy onnx==1.23.2 opencv-python-headless
-      - name: Cache downloaded models
+      - name: Cache downloaded / exported models
+        id: models
         uses: actions/cache@v4
         with:
           path: |
             object_detection/yolox_s/weights
+            object_detection/dfine_n/weights
             pose_estimation/yolo26n_pose/weights
             background_removal/rvm_mobilenetv3/weights
-          key: web-test-models-${{ hashFiles('object_detection/yolox_s/model.yaml', 'pose_estimation/yolo26n_pose/model.yaml', 'background_removal/rvm_mobilenetv3/model.yaml') }}
+            wholebody_pose/dwpose_s/weights
+            super_resolution/realesr_general_x4v3/weights
+            super_resolution/safmn_x4/weights
+            segmentation/segformer_b0_ade/weights
+          key: web-test-models-${{ hashFiles('object_detection/yolox_s/model.yaml', 'object_detection/dfine_n/*', 'pose_estimation/yolo26n_pose/model.yaml', 'background_removal/rvm_mobilenetv3/model.yaml', 'wholebody_pose/dwpose_s/model.yaml', 'super_resolution/realesr_general_x4v3/*', 'super_resolution/safmn_x4/*', 'segmentation/segformer_b0_ade/*', 'tools/mlmc/export*.py', 'tools/mlmc/segmenters/hf_semantic.py') }}
+      # D-FINE-N, SegFormer and the super-resolution models are exported (versions as pages.yml)
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
+          pip install transformers==5.27.1 timm==1.0.32 huggingface_hub safetensors
       - name: Fetch and stage the bundled models the tests use
         run: |
           for m in $BUNDLED; do python tools/fetch_model.py "$m"; done

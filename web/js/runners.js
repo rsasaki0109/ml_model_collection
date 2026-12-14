@@ -10,9 +10,12 @@
 //   alpha     {kind: "alpha", values: Float32Array, w, h}
 //   text      {kind: "text", items: [{poly, text, score}]}            (ocr.js)
 //   mask      {kind: "mask", w, h, mask: Uint8Array, score, points}   (sam.js)
+//   sr        {kind: "sr", w, h, data: RGBA (x4), lr: RGBA input image}
+//   semantic  {kind: "semantic", w, h, classes: Uint8Array, names, stats: [{id, name, frac}]}
+//   poses with 133 keypoints: whole body (COCO-WholeBody layout)
 
 import {
-  cropImage, cv2ResizeLinear, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
+  cropImage, cv2ResizeCubic, cv2ResizeLinear, cv2WarpAffineLinear, letterbox, nms, pilResize, pixels, resample, tensorFloat, toCHW,
 } from "./imgproc.js";
 import { PPOCR } from "./ocr.js";
 import { Sam2 } from "./sam.js";
@@ -382,6 +385,185 @@ class Rvm extends Runner {
   }
 }
 
+
+// --- super-resolution -------------------------------------------------------
+
+/**
+ * tools/mlmc/sr.py SuperRes: the frame is first downscaled (cv2 INTER_CUBIC) to the
+ * low-resolution input — long side ``lr_max_side`` (1280x720 -> 320x180, the
+ * Python deployment setting) — reflect-padded to ``pad_multiple``, RGB [0, 1];
+ * output x4, clipped, rounded. Smaller images are upscaled as they are.
+ */
+class SuperRes extends Runner {
+  preprocess(src, W, H) {
+    const full = pixels(src, W, H);
+    const r = Math.min(1, (this.s.lr_max_side || 320) / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * r)), h = Math.max(1, Math.round(H * r));
+    const lr = r < 1 ? cv2ResizeCubic(full, w, h) : full;
+    const m = this.s.pad_multiple || 1, ph = h + ((m - (h % m)) % m), pw = w + ((m - (w % m)) % m);
+    const refl = (i, n) => (i < n ? i : 2 * (n - 1) - i); // BORDER_REFLECT_101
+    const x = new Float32Array(3 * ph * pw);
+    for (let y = 0; y < ph; y++) {
+      const sy = refl(y, h);
+      for (let xx = 0; xx < pw; xx++) {
+        const o = 4 * (sy * w + refl(xx, w));
+        for (let c = 0; c < 3; c++) x[c * ph * pw + y * pw + xx] = Math.fround(lr.data[o + c] / 255);
+      }
+    }
+    return { feeds: { [this.inputName]: this.tensor(x, [1, 3, ph, pw]) }, meta: { lr, w, h } };
+  }
+
+  postprocess(out, { lr, w, h }) {
+    const t = out[this.session.outputNames[0]];
+    const v = tensorFloat(t), [, , PH, PW] = t.dims, S = 4, ow = w * S, oh = h * S;
+    const data = new Uint8ClampedArray(ow * oh * 4);
+    for (let y = 0; y < oh; y++) {
+      for (let x = 0; x < ow; x++) {
+        const o = 4 * (y * ow + x);
+        for (let c = 0; c < 3; c++) {
+          const q = Math.fround(Math.min(Math.max(v[c * PH * PW + y * PW + x], 0), 1) * 255);
+          data[o + c] = roundEven(q);
+        }
+        data[o + 3] = 255;
+      }
+    }
+    return { kind: "sr", w: ow, h: oh, data, lr, scale: S };
+  }
+}
+
+// --- semantic segmentation ---------------------------------------------------
+
+/**
+ * tools/mlmc/segmenters/hf_semantic.py (SegFormer): cv2 INTER_LINEAR to the fixed input,
+ * ImageNet mean/std; class logits upsampled (bilinear) to the source size for the
+ * classes that are top-2 somewhere at low resolution, then argmax.
+ */
+class HfSemantic extends Runner {
+  preprocess(src, W, H) {
+    const [, , th, tw] = this.model.input_shape;
+    const img = cv2ResizeLinear(pixels(src, W, H), tw, th, { width: tw, height: th, data: new Uint8ClampedArray(tw * th * 4) });
+    return { feeds: { [this.inputName]: this.tensor(toCHW(img, { mean: IMAGENET_MEAN, std: IMAGENET_STD }), [1, 3, th, tw]) } };
+  }
+
+  postprocess(out, meta, W, H) {
+    const t = out[this.session.outputNames[0]];
+    const z = tensorFloat(t), [, C, lh, lw] = t.dims, n = lh * lw;
+    const cand = new Set();
+    for (let i = 0; i < n; i++) {
+      let a = -1, b = -1;
+      for (let c = 0; c < C; c++) {
+        const v = z[c * n + i];
+        if (a < 0 || v > z[a * n + i]) { b = a; a = c; } else if (b < 0 || v > z[b * n + i]) b = c;
+      }
+      cand.add(a);
+      cand.add(b);
+    }
+    const ids = [...cand].sort((p, q) => p - q);
+    const { w, h } = capSize(W, H, this.s.max_side);
+    // cv2.resize INTER_LINEAR (half-pixel centres, clamped), evaluated only for the candidates
+    const ax = (sn, dn) => {
+      const i0 = new Int32Array(dn), i1 = new Int32Array(dn), f = new Float32Array(dn);
+      for (let d = 0; d < dn; d++) {
+        let s = (d + 0.5) * (sn / dn) - 0.5;
+        s = Math.min(Math.max(s, 0), sn - 1);
+        i0[d] = Math.floor(s); i1[d] = Math.min(i0[d] + 1, sn - 1); f[d] = s - i0[d];
+      }
+      return { i0, i1, f };
+    };
+    const X = ax(lw, w), Y = ax(lh, h);
+    const classes = new Uint8Array(w * h), count = new Float64Array(C);
+    for (let y = 0; y < h; y++) {
+      const r0 = Y.i0[y] * lw, r1 = Y.i1[y] * lw, fy = Y.f[y];
+      for (let x = 0; x < w; x++) {
+        const a = r0 + X.i0[x], b = r0 + X.i1[x], c = r1 + X.i0[x], d = r1 + X.i1[x], fx = X.f[x];
+        let best = -Infinity, bi = 0;
+        for (const k of ids) {
+          const o = k * n;
+          const top = z[o + a] + (z[o + b] - z[o + a]) * fx, bot = z[o + c] + (z[o + d] - z[o + c]) * fx;
+          const v = top + (bot - top) * fy;
+          if (v > best) { best = v; bi = k; }
+        }
+        classes[y * w + x] = bi;
+        count[bi]++;
+      }
+    }
+    const names = this.ctx.labels[this.s.labels];
+    const stats = [];
+    count.forEach((k, i) => { if (k) stats.push({ id: i, name: names[i].trim(), frac: k / (w * h) }); });
+    stats.sort((p, q) => q.frac - p.frac);
+    return { kind: "semantic", w, h, classes, names, stats };
+  }
+}
+
+// --- whole-body pose ---------------------------------------------------------
+
+/**
+ * tools/mlmc/posers/rtmpose.py (DWPose / RTMPose, SimCC): person boxes from a detector
+ * in the catalog (D-FINE-N), padding 1.25, aspect-corrected affine warp (cv2.warpAffine
+ * INTER_LINEAR) to the model input, RGB mean/std; x / y = argmax / split ratio.
+ * Float32 arithmetic of the crop follows the Python runner.
+ */
+class RtmPose extends Runner {
+  async init({ loadModel }) {
+    this.det = await loadModel(this.s.detector || "dfine_n", { score_thr: this.s.score_thr });
+  }
+
+  release() {
+    this.det?.release?.();
+    this.det?.session?.release?.();
+    this.det = null;
+  }
+
+  async run(src, W, H) {
+    const f = Math.fround, t0 = performance.now();
+    this.det.s = { ...this.det.s, score_thr: this.s.score_thr }; // the page's threshold slider
+    const det = (await this.det.run(src, W, H)).result.items
+      .filter((d) => d.label === "person").sort((a, b) => b.score - a.score).slice(0, this.s.max_people || 20);
+    const [, , mh, mw] = this.model.input_shape;
+    const full = pixels(src, W, H), n = det.length;
+    const MEAN = [123.675, 116.28, 103.53].map(f), STD = [58.395, 57.12, 57.375].map(f);
+    const x = new Float32Array(n * 3 * mh * mw), crops = [];
+    det.forEach((d, i) => {
+      const [x1, y1, x2, y2] = d.box.map(f);
+      const cx = f(f(x1 + x2) / 2), cy = f(f(y1 + y2) / 2);
+      let sw = f(f(x2 - x1) * 1.25), sh = f(f(y2 - y1) * 1.25);
+      const ar = mw / mh;
+      if (sw > f(sh * ar)) sh = f(sw / ar); else sw = f(sh * ar);
+      const s = f(mw / sw);
+      const M = [s, 0, f(mw / 2 - f(s * cx)), 0, s, f(mh / 2 - f(s * cy))];
+      const img = cv2WarpAffineLinear(full, M, mw, mh);
+      for (let c = 0; c < 3; c++) {
+        const o = (i * 3 + c) * mh * mw;
+        for (let p = 0; p < mh * mw; p++) x[o + p] = f(f(img.data[4 * p + c] - MEAN[c]) / STD[c]);
+      }
+      crops.push({ cx, cy, sw, sh });
+    });
+    const t1 = performance.now();
+    if (!n) return { result: { kind: "poses", items: [] }, ms: { pre: t1 - t0, infer: 0, post: 0 } };
+    const out = await this.session.run({ [this.inputName]: this.tensor(x, [n, 3, mh, mw]) });
+    const t2 = performance.now();
+    const [xn, yn] = this.session.outputNames;
+    const sx = tensorFloat(out[xn]), sy = tensorFloat(out[yn]);
+    const K = out[xn].dims[1], LX = out[xn].dims[2], LY = out[yn].dims[2], split = f(this.s.split_ratio || 2);
+    const items = det.map((d, i) => {
+      const { cx, cy, sw, sh } = crops[i], keypoints = [];
+      for (let k = 0; k < K; k++) {
+        const ox = (i * K + k) * LX, oy = (i * K + k) * LY;
+        let ax = 0, ay = 0;
+        for (let j = 1; j < LX; j++) if (sx[ox + j] > sx[ox + ax]) ax = j;
+        for (let j = 1; j < LY; j++) if (sy[oy + j] > sy[oy + ay]) ay = j;
+        const px = f(ax / split), py = f(ay / split);
+        const X = f(f(f(f(px / mw) * sw) + cx) - f(sw / 2)), Y = f(f(f(f(py / mh) * sh) + cy) - f(sh / 2));
+        keypoints.push([X, Y, f(f(0.5) * f(sx[ox + ax] + sy[oy + ay]))]);
+      }
+      return { box: d.box, score: d.score, keypoints };
+    });
+    return { result: { kind: "poses", items }, ms: { pre: t1 - t0, infer: t2 - t1, post: performance.now() - t2 } };
+  }
+}
+
+const roundEven = roundHalfEven;
+
 export const RUNNERS = {
   timm_classifier: TimmClassifier,
   hf_detr: HfDetr,
@@ -394,6 +576,9 @@ export const RUNNERS = {
   rvm: Rvm,
   ppocr: PPOCR,
   sam2: Sam2,
+  super_res: SuperRes,
+  hf_semantic: HfSemantic,
+  rtmpose: RtmPose,
 };
 
 export function createRunner(ort, session, model, ctx) {

@@ -179,7 +179,443 @@
     4,
     6
    ]
-  ]
+  ],
+  "ade150": [
+   "wall",
+   "building",
+   "sky",
+   "floor",
+   "tree",
+   "ceiling",
+   "road",
+   "bed ",
+   "windowpane",
+   "grass",
+   "cabinet",
+   "sidewalk",
+   "person",
+   "earth",
+   "door",
+   "table",
+   "mountain",
+   "plant",
+   "curtain",
+   "chair",
+   "car",
+   "water",
+   "painting",
+   "sofa",
+   "shelf",
+   "house",
+   "sea",
+   "mirror",
+   "rug",
+   "field",
+   "armchair",
+   "seat",
+   "fence",
+   "desk",
+   "rock",
+   "wardrobe",
+   "lamp",
+   "bathtub",
+   "railing",
+   "cushion",
+   "base",
+   "box",
+   "column",
+   "signboard",
+   "chest of drawers",
+   "counter",
+   "sand",
+   "sink",
+   "skyscraper",
+   "fireplace",
+   "refrigerator",
+   "grandstand",
+   "path",
+   "stairs",
+   "runway",
+   "case",
+   "pool table",
+   "pillow",
+   "screen door",
+   "stairway",
+   "river",
+   "bridge",
+   "bookcase",
+   "blind",
+   "coffee table",
+   "toilet",
+   "flower",
+   "book",
+   "hill",
+   "bench",
+   "countertop",
+   "stove",
+   "palm",
+   "kitchen island",
+   "computer",
+   "swivel chair",
+   "boat",
+   "bar",
+   "arcade machine",
+   "hovel",
+   "bus",
+   "towel",
+   "light",
+   "truck",
+   "tower",
+   "chandelier",
+   "awning",
+   "streetlight",
+   "booth",
+   "television receiver",
+   "airplane",
+   "dirt track",
+   "apparel",
+   "pole",
+   "land",
+   "bannister",
+   "escalator",
+   "ottoman",
+   "bottle",
+   "buffet",
+   "poster",
+   "stage",
+   "van",
+   "ship",
+   "fountain",
+   "conveyer belt",
+   "canopy",
+   "washer",
+   "plaything",
+   "swimming pool",
+   "stool",
+   "barrel",
+   "basket",
+   "waterfall",
+   "tent",
+   "bag",
+   "minibike",
+   "cradle",
+   "oven",
+   "ball",
+   "food",
+   "step",
+   "tank",
+   "trade name",
+   "microwave",
+   "pot",
+   "animal",
+   "bicycle",
+   "lake",
+   "dishwasher",
+   "screen",
+   "blanket",
+   "sculpture",
+   "hood",
+   "sconce",
+   "vase",
+   "traffic light",
+   "tray",
+   "ashcan",
+   "fan",
+   "pier",
+   "crt screen",
+   "plate",
+   "monitor",
+   "bulletin board",
+   "shower",
+   "radiator",
+   "glass",
+   "clock",
+   "flag"
+  ],
+  "wholebody_skeleton": [
+   [
+    15,
+    13
+   ],
+   [
+    13,
+    11
+   ],
+   [
+    16,
+    14
+   ],
+   [
+    14,
+    12
+   ],
+   [
+    11,
+    12
+   ],
+   [
+    5,
+    11
+   ],
+   [
+    6,
+    12
+   ],
+   [
+    5,
+    6
+   ],
+   [
+    5,
+    7
+   ],
+   [
+    6,
+    8
+   ],
+   [
+    7,
+    9
+   ],
+   [
+    8,
+    10
+   ],
+   [
+    1,
+    2
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    0,
+    2
+   ],
+   [
+    1,
+    3
+   ],
+   [
+    2,
+    4
+   ],
+   [
+    3,
+    5
+   ],
+   [
+    4,
+    6
+   ],
+   [
+    15,
+    17
+   ],
+   [
+    15,
+    18
+   ],
+   [
+    15,
+    19
+   ],
+   [
+    16,
+    20
+   ],
+   [
+    16,
+    21
+   ],
+   [
+    16,
+    22
+   ],
+   [
+    91,
+    92
+   ],
+   [
+    92,
+    93
+   ],
+   [
+    93,
+    94
+   ],
+   [
+    94,
+    95
+   ],
+   [
+    91,
+    96
+   ],
+   [
+    96,
+    97
+   ],
+   [
+    97,
+    98
+   ],
+   [
+    98,
+    99
+   ],
+   [
+    91,
+    100
+   ],
+   [
+    100,
+    101
+   ],
+   [
+    101,
+    102
+   ],
+   [
+    102,
+    103
+   ],
+   [
+    91,
+    104
+   ],
+   [
+    104,
+    105
+   ],
+   [
+    105,
+    106
+   ],
+   [
+    106,
+    107
+   ],
+   [
+    91,
+    108
+   ],
+   [
+    108,
+    109
+   ],
+   [
+    109,
+    110
+   ],
+   [
+    110,
+    111
+   ],
+   [
+    112,
+    113
+   ],
+   [
+    113,
+    114
+   ],
+   [
+    114,
+    115
+   ],
+   [
+    115,
+    116
+   ],
+   [
+    112,
+    117
+   ],
+   [
+    117,
+    118
+   ],
+   [
+    118,
+    119
+   ],
+   [
+    119,
+    120
+   ],
+   [
+    112,
+    121
+   ],
+   [
+    121,
+    122
+   ],
+   [
+    122,
+    123
+   ],
+   [
+    123,
+    124
+   ],
+   [
+    112,
+    125
+   ],
+   [
+    125,
+    126
+   ],
+   [
+    126,
+    127
+   ],
+   [
+    127,
+    128
+   ],
+   [
+    112,
+    129
+   ],
+   [
+    129,
+    130
+   ],
+   [
+    130,
+    131
+   ],
+   [
+    131,
+    132
+   ]
+  ],
+  "wholebody_parts": {
+   "body": [
+    0,
+    17
+   ],
+   "foot": [
+    17,
+    23
+   ],
+   "face": [
+    23,
+    91
+   ],
+   "lefthand": [
+    91,
+    112
+   ],
+   "righthand": [
+    112,
+    133
+   ]
+  }
  },
  "models": [
   {
@@ -410,6 +846,36 @@
    ]
   },
   {
+   "name": "segformer_b0_ade",
+   "display_name": "SegFormer-B0 (ADE20K)",
+   "task": "semantic_segmentation",
+   "summary": "NVIDIA SegFormer MiT-B0 (3.7M params) on ADE20K. Tiny and fast, but NON-COMMERCIAL (research / evaluation only): kept as a license-trap example.",
+   "runner": "hf_semantic",
+   "settings": {
+    "labels": "ade150",
+    "max_side": 1280
+   },
+   "input_shape": [
+    1,
+    3,
+    512,
+    512
+   ],
+   "file": "segformer_b0_ade.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/segformer_b0_ade/segformer_b0_ade.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "LicenseRef-NVIDIA-SCL-NC",
+    "weights": "LicenseRef-NVIDIA-SCL-NC",
+    "weights_category": "restricted"
+   },
+   "source": "https://github.com/NVlabs/SegFormer",
+   "page": "segmentation/segformer_b0_ade",
+   "license_file": "licenses/segformer_b0_ade.txt"
+  },
+  {
    "name": "depth_anything_v2_small",
    "display_name": "Depth-Anything-V2-S",
    "task": "depth_estimation",
@@ -491,6 +957,91 @@
    },
    "source": "https://github.com/ultralytics/ultralytics",
    "page": "pose_estimation/yolo26n_pose"
+  },
+  {
+   "name": "real_esrgan_x4plus",
+   "display_name": "Real-ESRGAN-x4plus",
+   "task": "super_resolution",
+   "summary": "Real-ESRGAN x4plus (2021): RRDBNet with a GAN loss (16.7M params). Sharpest of the three, but slow in the browser: about 18 s per image on 4-thread WebAssembly.",
+   "runner": "super_res",
+   "settings": {
+    "lr_max_side": 320
+   },
+   "input_shape": [
+    1,
+    3,
+    180,
+    320
+   ],
+   "file": "real_esrgan_x4plus.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/real_esrgan_x4plus/real_esrgan_x4plus.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "BSD-3-Clause",
+    "weights": "BSD-3-Clause",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/xinntao/Real-ESRGAN",
+   "page": "super_resolution/real_esrgan_x4plus"
+  },
+  {
+   "name": "realesr_general_x4v3",
+   "display_name": "realesr-general-x4v3",
+   "task": "super_resolution",
+   "summary": "Real-ESRGAN realesr-general-x4v3: tiny SRVGGNetCompact for general scenes (1.2M params).",
+   "runner": "super_res",
+   "settings": {
+    "lr_max_side": 320
+   },
+   "input_shape": [
+    1,
+    3,
+    180,
+    320
+   ],
+   "file": "realesr_general_x4v3.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/realesr_general_x4v3/realesr_general_x4v3.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "BSD-3-Clause",
+    "weights": "BSD-3-Clause",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/xinntao/Real-ESRGAN",
+   "page": "super_resolution/realesr_general_x4v3"
+  },
+  {
+   "name": "safmn_x4",
+   "display_name": "SAFMN-x4",
+   "task": "super_resolution",
+   "summary": "SAFMN (ICCV 2023): spatially-adaptive feature modulation, efficient x4 SR (0.24M params).",
+   "runner": "super_res",
+   "settings": {
+    "lr_max_side": 320,
+    "pad_multiple": 8
+   },
+   "input_shape": [
+    1,
+    3,
+    180,
+    320
+   ],
+   "file": "safmn_x4.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/safmn_x4/safmn_x4.onnx",
+   "fetch": "export",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/sunny2109/SAFMN",
+   "page": "super_resolution/safmn_x4"
   },
   {
    "name": "rvm_mobilenetv3",
@@ -812,6 +1363,74 @@
    },
    "source": "https://github.com/THU-MIG/RepViT",
    "page": "image_classification/repvit_m1_1"
+  },
+  {
+   "name": "dwpose_m",
+   "display_name": "DWPose-m",
+   "task": "wholebody_pose",
+   "summary": "DWPose-m (IDEA): RTMPose-m distilled for whole-body (133 kp), official mmpose ONNX; person boxes from D-FINE-N.",
+   "runner": "rtmpose",
+   "settings": {
+    "score_thr": 0.3,
+    "max_people": 20,
+    "split_ratio": 2.0,
+    "detector": "dfine_n"
+   },
+   "input_shape": [
+    -1,
+    3,
+    256,
+    192
+   ],
+   "file": "dwpose_m.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/dwpose_m/dwpose_m.onnx",
+   "fetch": "download_zip",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/IDEA-Research/DWPose",
+   "page": "wholebody_pose/dwpose_m",
+   "requires": [
+    "dfine_n"
+   ]
+  },
+  {
+   "name": "dwpose_s",
+   "display_name": "DWPose-s",
+   "task": "wholebody_pose",
+   "summary": "DWPose-s (IDEA, ICCV 2023 workshop): RTMPose-s distilled for whole-body (133 kp), official mmpose ONNX; person boxes from D-FINE-N.",
+   "runner": "rtmpose",
+   "settings": {
+    "score_thr": 0.3,
+    "max_people": 20,
+    "split_ratio": 2.0,
+    "detector": "dfine_n"
+   },
+   "input_shape": [
+    -1,
+    3,
+    256,
+    192
+   ],
+   "file": "dwpose_s.onnx",
+   "url": null,
+   "sha256": null,
+   "site_path": "models/dwpose_s/dwpose_s.onnx",
+   "fetch": "download_zip",
+   "license": {
+    "code": "Apache-2.0",
+    "weights": "Apache-2.0",
+    "weights_category": "permissive"
+   },
+   "source": "https://github.com/IDEA-Research/DWPose",
+   "page": "wholebody_pose/dwpose_s",
+   "requires": [
+    "dfine_n"
+   ]
   }
  ]
 }

@@ -5,8 +5,8 @@
 
 import { createRunner } from "./runners.js";
 import { initBench } from "./bench.js";
-import { depthAt, drawResult } from "./render.js";
-import { quantile } from "./imgproc.js";
+import { classAt, depthAt, drawResult } from "./render.js";
+import { labelColor, quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
   cacheRuntime, cacheUsage, clearCache, exists, externalData, fetchExtras, fetchModel, isCached, modelCacheStats, modelCached, modelSize,
@@ -22,7 +22,7 @@ const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
   ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
   ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"], ["ocr", "🔤"],
-  ["segmentation", "👆"],
+  ["segmentation", "👆"], ["semantic_segmentation", "🧩"], ["super_resolution", "🔍"], ["wholebody_pose", "🤸"],
 ];
 const DEFAULT_MODELS = ["dfine_n", "mobilenetv4_conv_small", "yunet_n"];
 const SLOT_NAMES = ["A", "B"];
@@ -62,7 +62,8 @@ const state = {
   sources: {},                     // model name -> {kind, url}
   sizes: {},                       // model name -> bytes | null
   backend: localStorage.getItem("mlmc-backend") || "wasm",
-  samLabel: 1,                     // promptable segmentation: label of the next tap (1 include, 0 exclude)
+  samLabel: 1,
+  srView: { split: 0.5, zoom: 1, cx: 0.5, cy: 0.5 }, // super-resolution comparison view                     // promptable segmentation: label of the next tap (1 include, 0 exclude)
 };
 
 const byName = (n) => state.catalog.models.find((m) => m.name === n);
@@ -100,6 +101,35 @@ async function sourceOf(m) {
   else if (m.site_path && !navigator.onLine) return { kind: "site", url: m.site_path }; // unknown until online: don't remember
   state.sources[m.name] = s;
   return s;
+}
+
+/** Models a model loads too (DWPose: its person detector), as catalog entries. */
+const requiredModels = (m) => (m.requires || []).map(byName).filter(Boolean);
+
+/** True if every file of ``m`` and of the models it requires is cached. */
+async function cachedAll(m) {
+  for (const x of [m, ...requiredModels(m)]) if (!(await modelCached(x, (await sourceOf(x)).url))) return false;
+  return true;
+}
+
+/** Download size of ``m`` and of the models it requires (null if unknown). */
+async function sizeAll(m) {
+  let n = 0;
+  for (const x of [m, ...requiredModels(m)]) {
+    const b = await modelSize(x, (await sourceOf(x)).url);
+    if (b == null) return n || null;
+    n += b;
+  }
+  return n;
+}
+
+/** Bytes of catalog model ``name`` (download / cache / SHA-256 as the model cards). */
+async function modelBytes(name, onProgress = null) {
+  const am = byName(name);
+  if (!am) throw new Error(`unknown model '${name}'`);
+  const s = await sourceOf(am);
+  if (s.kind === "file") throw new Error(`${am.display_name}: no ONNX file available`);
+  return { model: am, bytes: await fetchModel(s.url, { sha256: s.kind === "url" ? am.sha256 : null, onProgress }) };
 }
 
 function sourceLabel(s) {
@@ -172,6 +202,16 @@ function renderModels() {
     more.href = REPO + m.page;
     more.textContent = `${t("model.page")} ↗`;
     more.onclick = (e) => e.stopPropagation();
+    if (m.license_file) { // license text shipped with the weights (non-commercial terms)
+      const lic = document.createElement("a");
+      lic.className = "more";
+      lic.target = "_blank";
+      lic.rel = "noopener";
+      lic.href = m.license_file;
+      lic.textContent = `${t("model.license")} ↗`;
+      lic.onclick = (e) => e.stopPropagation();
+      more.after(lic);
+    }
     if (inSlots.some((i) => state.slots[i].model?.name === m.name)) card.querySelector(".state").textContent = `● ${t("load.ready")}`;
     card.onclick = () => selectModel(m, state.compare ? state.focus : 0);
     ui.models.append(card);
@@ -188,7 +228,7 @@ async function decorateCard(card, m) {
     h.textContent = t("src.fileHint", { name: m.name, path: `${m.page}/weights/${m.file}` });
     return;
   }
-  if (await modelCached(m, s.url)) {
+  if (await cachedAll(m)) {
     const c = card.querySelector(".cached");
     c.hidden = false;
     c.textContent = `✓ ${t("badge.cached")}`;
@@ -199,7 +239,7 @@ async function decorateCard(card, m) {
     h.textContent = t("off.needsNet");
     return;
   }
-  if (!(m.name in state.sizes)) state.sizes[m.name] = await modelSize(m, s.url);
+  if (!(m.name in state.sizes)) state.sizes[m.name] = await sizeAll(m);
   if (state.sizes[m.name]) {
     const z = card.querySelector(".size");
     z.hidden = false;
@@ -224,7 +264,7 @@ async function selectModel(m, slot) {
   renderModels();
   const s = await sourceOf(m);
   if (s.kind === "file") { fileSlot = slot; ui.onnxFile.click(); return; }
-  if (!navigator.onLine && !(await modelCached(m, s.url))) { toast(t("off.notSaved", { name: m.display_name }), { error: true }); return; }
+  if (!navigator.onLine && !(await cachedAll(m))) { toast(t("off.notSaved", { name: m.display_name }), { error: true }); return; }
   loadModel(m, slot);
 }
 
@@ -303,8 +343,17 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
     const { session, used } = await createSession(bytes, fileBytes ? undefined : externalData(files, m.file));
     const runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
-    if (m.extra_files) {
-      await runner.init({ files, createSession: async (b, name) => (await createSession(b, externalData(files, name))).session });
+    if (runner.init) {
+      await runner.init({
+        files,
+        createSession: async (b, name) => (await createSession(b, externalData(files, name))).session,
+        // another catalog model this one runs first (DWPose: D-FINE-N person boxes)
+        loadModel: async (name, settings = {}) => {
+          const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
+          const { session: ss } = await createSession(b);
+          return createRunner(state.ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
+        },
+      });
     }
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
@@ -483,7 +532,10 @@ function redraw() {
     viewCtx.translate(ox, oy);
     viewCtx.drawImage(frame, 0, 0);
     if (slot.out) {
-      drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, { blend: Number(ui.blend.value), hint: t("sam.hint") });
+      drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, {
+        blend: Number(ui.blend.value), hint: t("sam.hint"),
+        sr: { ...state.srView, left: t("sr.bicubic"), right: slot.model?.display_name ?? "model" },
+      });
     } else if (state.compare) {
       viewCtx.fillStyle = "rgba(5,7,12,.6)";
       viewCtx.fillRect(0, 0, W, H);
@@ -603,6 +655,54 @@ function resultNodes(res) {
       nodes.push(list, copy);
       break;
     }
+    case "sr": {
+      tag(t("sr.size", { a: `${res.lr.width}×${res.lr.height}`, b: `${res.w}×${res.h}` }));
+      const bar = document.createElement("div");
+      bar.className = "sam-bar";
+      const lab = document.createElement("label");
+      lab.className = "sr-split";
+      lab.innerHTML = "<span></span><input type=range min=0 max=1 step=0.01>";
+      lab.firstChild.textContent = t("sr.compare");
+      const range = lab.lastChild;
+      range.value = state.srView.split;
+      range.oninput = () => { state.srView.split = Number(range.value); redraw(); };
+      bar.append(lab);
+      const zoom = document.createElement("div");
+      zoom.className = "sam-mode";
+      for (const z of [1, 2, 4]) {
+        const b = document.createElement("button");
+        b.textContent = `${z}×`;
+        b.classList.toggle("active", state.srView.zoom === z);
+        b.dataset.zoom = z;
+        b.onclick = () => { state.srView.zoom = z; redraw(); showResults(); };
+        zoom.append(b);
+      }
+      bar.append(zoom);
+      const save = document.createElement("button");
+      save.className = "primary";
+      save.textContent = t("sr.save");
+      save.onclick = () => saveImage(res, "upscaled");
+      bar.append(save);
+      const tip = document.createElement("p");
+      tip.className = "sam-tip muted";
+      tip.textContent = t("sr.tip", { lr: Math.max(res.lr.width, res.lr.height) });
+      nodes.push(bar, tip);
+      break;
+    }
+    case "semantic": {
+      for (const st of res.stats.slice(0, 12)) {
+        const s = document.createElement("span");
+        s.className = "tag swatch";
+        s.style.setProperty("--c", labelColor(st.name));
+        s.textContent = `${st.name} ${st.frac < 0.001 ? "<0.1" : (100 * st.frac).toFixed(st.frac < 0.01 ? 1 : 0)}%`;
+        nodes.push(s);
+      }
+      const tip = document.createElement("p");
+      tip.className = "sam-tip muted";
+      tip.textContent = t("seg.tip");
+      nodes.push(tip);
+      break;
+    }
     case "mask": {
       // no prompt yet: the hint is drawn on the image
       if (res.points.length && !res.area) tag(t("sam.empty"));
@@ -720,6 +820,22 @@ function promptAt(x, y, label) {
   const { W, H } = state.last;
   editPrompts((r) => r.addPoint(x / W, y / H, label));
   return true;
+}
+
+/** RGBA pixels {width, height, data} as a PNG download. */
+function saveImage(img, what) {
+  const c = document.createElement("canvas");
+  c.width = img.w ?? img.width;
+  c.height = img.h ?? img.height;
+  c.getContext("2d").putImageData(new ImageData(img.data, c.width, c.height), 0, 0);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `mlmc-${what}-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
 }
 
 /** The masked object as a transparent PNG, cropped to its box. */
@@ -948,6 +1064,18 @@ function bind() {
     if (h && promptAt(h.x, h.y, e.shiftKey || e.altKey ? 0 : state.samLabel)) return;
     const out = h && state.slots[h.slot].out;
     if (!out) return;
+    if (out.result.kind === "sr") { // zoom in around the tapped point (in the current view)
+      const v = state.srView, w = 1 / v.zoom;
+      const x0 = Math.min(Math.max(v.cx - w / 2, 0), 1 - w), y0 = Math.min(Math.max(v.cy - w / 2, 0), 1 - w);
+      v.cx = x0 + (h.x / state.last.W) * w;
+      v.cy = y0 + (h.y / state.last.H) * w;
+      if (v.zoom === 1) v.zoom = 2;
+      redraw();
+      showResults();
+      return;
+    }
+    const name = classAt(out.result, h.x, h.y, state.last.W, state.last.H);
+    if (name) { toast(name, { ms: 1500 }); return; }
     const d = depthAt(out.result, h.x, h.y, state.last.W, state.last.H);
     if (d != null) toast(t("res.depthAt", { d: d.toFixed(2) }), { ms: 2000 });
   };
@@ -996,7 +1124,7 @@ async function main() {
   updateEnv();
   setOnline();
   bench = initBench({
-    catalog: state.catalog, classnames: state.classnames, loadOrt, sourceOf, threads,
+    catalog: state.catalog, classnames: state.classnames, loadOrt, sourceOf, threads, cachedAll, sizeAll, modelBytes,
     ortVersion: ORT_VERSION, sampleUrl: SAMPLE_VIDEO,
     isBusy: () => state.loading,
     pauseMain: () => {

@@ -10,7 +10,7 @@
 
 import { createRunner } from "./runners.js";
 import { t } from "./i18n.js";
-import { externalData, fetchExtras, fetchModel, modelCached, modelSize } from "./loader.js";
+import { externalData, fetchExtras, fetchModel } from "./loader.js";
 
 const WARMUP = 2;
 const MAX_RUNS = 10;
@@ -137,10 +137,9 @@ export function initBench(ctx) {
     localStorage.setItem(`${STORE}-models`, JSON.stringify(ms.map((m) => m.name)));
     let bytes = 0, n = 0;
     for (const m of ms) {
-      const s = await ctx.sourceOf(m);
-      if (await modelCached(m, s.url)) continue;
+      if (await ctx.cachedAll(m)) continue;
       n++;
-      bytes += (await modelSize(m, s.url)) || 0;
+      bytes += (await ctx.sizeAll(m)) || 0;
     }
     ui.dl.textContent = n ? t("bench.download", { n, mb: (bytes / 1e6).toFixed(0) }) : t("bench.allCached");
     ui.run.disabled = running ? false : !ms.length || !chosenBackends().length;
@@ -229,7 +228,17 @@ export function initBench(ctx) {
       row.load = performance.now() - t0;
       row.used = s.used;
       const runner = createRunner(s.ort, session, m, { labels: ctx.catalog.labels, classnames: ctx.classnames });
-      if (m.extra_files) await runner.init({ files: extras, createSession: async (b, name) => (await createSession(b, backend, externalData(extras, name))).session });
+      if (runner.init) {
+        await runner.init({
+          files: extras,
+          createSession: async (b, name) => (await createSession(b, backend, externalData(extras, name))).session,
+          loadModel: async (name, settings = {}) => {
+            const { model, bytes: b } = await ctx.modelBytes(name);
+            const { session: ss, ort } = await createSession(b, backend);
+            return createRunner(ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: ctx.catalog.labels, classnames: ctx.classnames });
+          },
+        });
+      }
       release = () => runner.release?.();
       const W = frame.width, H = frame.height;
       for (let i = 0; i < WARMUP; i++) {

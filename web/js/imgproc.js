@@ -292,3 +292,101 @@ export function cropImage(img, left, top, w, h) {
 export function pixels(src, W, H) {
   return resample(src, W, H);
 }
+
+const f32 = Math.fround;
+const roundEven = (x) => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };
+
+/** OpenCV interpolateCubic (A = -0.75), in float. */
+function cubicCoeffs(x) {
+  const A = f32(-0.75), x1 = f32(x + 1), y = f32(1 - x);
+  const c0 = f32(f32(f32(f32(f32(f32(A * x1) - f32(5 * A)) * x1) + f32(8 * A)) * x1) - f32(4 * A));
+  const c1 = f32(f32(f32(f32(f32(f32((A + 2) * x) - (A + 3)) * x) * x)) + 1);
+  const c2 = f32(f32(f32(f32(f32(f32((A + 2) * y) - (A + 3)) * y) * y)) + 1);
+  return [c0, c1, c2, f32(f32(f32(1 - c0) - c1) - c2)];
+}
+
+/**
+ * cv2.resize(..., interpolation=cv2.INTER_CUBIC) of RGBA ``img`` to dw x dh (RGBA out).
+ * 11-bit fixed-point taps, horizontal pass in integers, vertical pass in float
+ * as OpenCV's SIMD path. Exact on the test frames for integer ratios (1280 -> 320);
+ * other ratios differ by 1 on a few % of pixels.
+ */
+export function cv2ResizeCubic(img, dw, dh) {
+  const { width: sw, height: sh, data: src } = img;
+  const axis = (sn, dn) => {
+    const scale = 1 / (dn / sn), ofs = new Int32Array(4 * dn), w = new Int32Array(4 * dn);
+    for (let d = 0; d < dn; d++) {
+      let fx = f32((d + 0.5) * scale - 0.5);
+      const s = Math.floor(fx);
+      fx = f32(fx - s);
+      const c = cubicCoeffs(fx);
+      for (let k = 0; k < 4; k++) {
+        ofs[4 * d + k] = Math.min(Math.max(s - 1 + k, 0), sn - 1);
+        w[4 * d + k] = roundEven(f32(c[k] * 2048));
+      }
+    }
+    return { ofs, w };
+  };
+  const X = axis(sw, dw), Y = axis(sh, dh);
+  const cache = new Map();
+  const hrow = (y) => {
+    let r = cache.get(y);
+    if (r) return r;
+    r = new Int32Array(dw * 3);
+    const o = y * sw * 4;
+    for (let x = 0; x < dw; x++) {
+      for (let c = 0; c < 3; c++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += src[o + 4 * X.ofs[4 * x + k] + c] * X.w[4 * x + k];
+        r[3 * x + c] = s;
+      }
+    }
+    if (cache.size > 8) cache.delete(cache.keys().next().value);
+    cache.set(y, r);
+    return r;
+  };
+  const out = new Uint8ClampedArray(dw * dh * 4), sc = f32(1 / (2048 * 2048));
+  for (let y = 0; y < dh; y++) {
+    const r0 = hrow(Y.ofs[4 * y]), r1 = hrow(Y.ofs[4 * y + 1]), r2 = hrow(Y.ofs[4 * y + 2]), r3 = hrow(Y.ofs[4 * y + 3]);
+    const b0 = f32(Y.w[4 * y] * sc), b1 = f32(Y.w[4 * y + 1] * sc), b2 = f32(Y.w[4 * y + 2] * sc), b3 = f32(Y.w[4 * y + 3] * sc);
+    for (let x = 0; x < dw; x++) {
+      const o = 4 * (y * dw + x);
+      for (let c = 0; c < 3; c++) {
+        const i = 3 * x + c;
+        out[o + c] = roundEven(f32(f32(f32(f32(r0[i] * b0) + f32(r1[i] * b1)) + f32(r2[i] * b2)) + f32(r3[i] * b3)));
+      }
+      out[o + 3] = 255;
+    }
+  }
+  return { width: dw, height: dh, data: out };
+}
+
+/**
+ * cv2.warpAffine(img, M, (dw, dh), flags=cv2.INTER_LINEAR), border 0, of RGBA ``img``.
+ * ``M`` = [a, b, c, d, e, f] (float32 values, as the Python runners pass them).
+ * OpenCV 5's float implementation: inverse map in double, bilinear in float.
+ */
+export function cv2WarpAffineLinear(img, M, dw, dh) {
+  const { width: sw, height: sh, data: src } = img;
+  const [a, b, c, d, e, f] = M;
+  let det = a * e - b * d;
+  det = det !== 0 ? 1 / det : 0;
+  const A11 = e * det, A22 = a * det, A12 = -b * det, A21 = -d * det;
+  const B1 = -A11 * c - A12 * f, B2 = -A21 * c - A22 * f;
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  const px = (x, y, k) => (x < 0 || y < 0 || x >= sw || y >= sh ? 0 : src[4 * (y * sw + x) + k]);
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const sx = A11 * x + A12 * y + B1, sy = A21 * x + A22 * y + B2;
+      const xi = Math.floor(sx), yi = Math.floor(sy), fx = f32(sx - xi), fy = f32(sy - yi);
+      const o = 4 * (y * dw + x);
+      for (let k = 0; k < 3; k++) {
+        const p00 = px(xi, yi, k), p01 = px(xi + 1, yi, k), p10 = px(xi, yi + 1, k), p11 = px(xi + 1, yi + 1, k);
+        const top = f32(p00 + f32(fx * (p01 - p00))), bot = f32(p10 + f32(fx * (p11 - p10)));
+        out[o + k] = roundEven(f32(top + f32(fy * f32(bot - top))));
+      }
+      out[o + 3] = 255;
+    }
+  }
+  return { width: dw, height: dh, data: out };
+}
