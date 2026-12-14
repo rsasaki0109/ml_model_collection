@@ -10,6 +10,7 @@ markers so that the rest of each README stays hand-written.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -478,6 +479,11 @@ def vpr_table(models: list[Model], start: Path) -> str:
     return "\n".join(lines)
 
 
+DEMO_URL = "https://rsasaki0109.github.io/ml_model_collection/web/"
+# the model the task index links to in the demo (default: the first one in web/catalog.json)
+DEMO_PICK = {"segmentation": "edgetam", "super_resolution": "safmn_x4", "ocr": "ppocrv6_small",
+             "wholebody_pose": "dwpose_s"}
+
 # task -> (section title, measured metric: dataset prefix, key, higher is better, label)
 TASK_INDEX = {
     "object_detection": ("Object detection", ("COCO val2017", "AP", True, "COCO AP")),
@@ -557,7 +563,9 @@ def summary_table(task: str):
 def task_index(models: list[Model], start: Path) -> str:
     """One row per task: model count, weights-license mix, best measured
     accuracy and lowest T4 TensorRT FP16 latency (each from recorded files)."""
-    head = ["Task", "Models", "Weights licenses", "Best measured accuracy", "Fastest on T4 TensorRT FP16<br>(model-only latency)"]
+    head = ["Task", "Models", "In browser", "Weights licenses", "Best measured accuracy",
+            "Fastest on T4 TensorRT FP16<br>(model-only latency)"]
+    web = browser_models()
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for task, (title, spec) in TASK_INDEX.items():
         ms = [m for m in models if m.task == task]
@@ -584,20 +592,31 @@ def task_index(models: list[Model], start: Path) -> str:
         if trt:
             t, m = min(trt, key=lambda x: x[0])
             fast = f"{m.display_name} — {t:.1f} ms"
-        lines.append(f"| [{title}]({_anchor(title)}) | {len(ms)} | {mix} | {best} | {fast} |")
+        on_web = [n for n in web if n in {m.name for m in ms}]
+        pick = DEMO_PICK.get(task) if DEMO_PICK.get(task) in on_web else (on_web or [None])[0]
+        demo = f"[▶ {len(on_web)}]({DEMO_URL}#model={pick})" if on_web else "–"
+        task_dir = os.path.relpath(ms[0].dir.parent, start).replace("\\", "/")
+        lines.append(f"| [{title}]({task_dir}/README.md) | {len(ms)} | {demo} | {mix} | {best} | {fast} |")
     return "\n".join(lines)
 
 
 def toc(models: list[Model], start: Path) -> str:
-    """Contents line for the top of the README: every task section, then the
-    remaining ``## `` sections (read from the README itself)."""
+    """Contents line for the top of the README: its ``## `` sections (read from the README itself)."""
     heads = [ln[3:].strip() for ln in (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
              if ln.startswith("## ")]
-    titles = {t for t, _ in TASK_INDEX.values()}
-    link = lambda t: f"[{t}]({_anchor(t)})"  # noqa: E731
-    tasks = [link(h) for h in heads if h in titles]
-    other = [f"[Task overview]({_anchor(h)})" if h == "Tasks" else link(h) for h in heads if h not in titles]
-    return "- **Tasks:** " + " · ".join(tasks) + "\n- **This repo:** " + " · ".join(other)
+    return " · ".join(f"[{h}]({_anchor(h)})" for h in heads)
+
+
+def browser_models() -> list[str]:
+    """Names of the models the in-browser demo runs, in its order (web/catalog.json, from tools/build_web_catalog.py)."""
+    return [m["name"] for m in json.loads((REPO_ROOT / "web" / "catalog.json").read_text(encoding="utf-8"))["models"]]
+
+
+def pitch(models: list[Model], start: Path) -> str:
+    """The one-line pitch under the title, with live counts."""
+    n_tasks = len({m.task for m in models})
+    return (f"**{len(models)} vision models across {n_tasks} tasks: every license checked, every number measured "
+            f"here, every model a plain ONNX file. {len(browser_models())} of them run in your browser.**")
 
 
 OD, DE, SG, PE, OF, SR, BG = ("object_detection", "depth_estimation", "segmentation",
@@ -612,6 +631,7 @@ TABLES = {
     (REPO_ROOT / SG / "README.md", "segmentation_provenance"): (SG, provenance_table),
     (REPO_ROOT / "README.md", "task_index"): (None, task_index),
     (REPO_ROOT / "README.md", "toc"): (None, toc),
+    (REPO_ROOT / "README.md", "pitch"): (None, pitch),
     (REPO_ROOT / PE / "README.md", "pose_estimation_table"): (PE, pose_table),
     (REPO_ROOT / PE / "README.md", "pose_estimation_provenance"): (PE, provenance_table),
     (REPO_ROOT / OF / "README.md", "optical_flow_table"): (OF, flow_table),

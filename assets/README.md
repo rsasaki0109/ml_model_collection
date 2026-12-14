@@ -28,3 +28,11 @@ python tools/make_comparison.py --task object_detection --input assets/demo.mp4
 It is a derivative of `demo.mp4` (same attribution applies) with detections
 drawn by the models listed in the header of each tile. Model outputs follow
 the respective model licenses; see each `model.yaml`.
+
+## `web_*.jpg`
+
+Screenshots of the [in-browser demo](../web/README.md) (`web/`), taken with Playwright on the
+published page, viewer only. `web_sam.jpg`, `web_sr.jpg` and `web_wholebody.jpg` show a frame of
+`demo.mp4` (same CC BY 3.0 attribution applies) with the outputs of EdgeTAM, SAFMN-x4 and DWPose-s;
+`web_ocr.jpg` shows PP-OCRv6-small on the generated test image `tests/web/fixtures/ocr_text.png`.
+Model outputs follow the respective model licenses.
