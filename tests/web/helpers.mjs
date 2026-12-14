@@ -15,12 +15,12 @@ export function watchErrors(page) {
 }
 
 /** Wait until ``predicate`` (a page function) is true; fail at once, with its text, if an error toast appears. */
-export async function waitForApp(page, predicate, timeout = 150_000) {
-  const handle = await page.waitForFunction((src) => {
-    if (new Function(`return (${src})()`)()) return "ok";
+export async function waitForApp(page, predicate, timeout = 150_000, arg = undefined) {
+  const handle = await page.waitForFunction(({ src, arg }) => {
+    if (new Function(`return (${src})`)()(arg)) return "ok";
     const t = document.querySelector("#toast");
     return t && !t.hidden && t.classList.contains("error") ? `error toast: ${t.textContent}` : false;
-  }, predicate.toString(), { timeout });
+  }, { src: predicate.toString(), arg }, { timeout });
   const v = await handle.jsonValue();
   if (v !== "ok") throw new Error(v);
 }
@@ -43,6 +43,14 @@ export async function runOnFixture(page, model, image = FIXTURE) {
   await expect(page.locator("#src-media")).toHaveClass(/active/);
   return page.evaluate(() => {
     const r = window.mlmcLast;
+    // super-resolution / semantic maps: nearest samples at grid centres, as make_golden.py
+    const sample = (w, h, gx, gy, get) => {
+      const out = [];
+      for (let y = 0; y < gy; y++) for (let x = 0; x < gx; x++) out.push(...get(Math.floor((x + 0.5) * w / gx), Math.floor((y + 0.5) * h / gy)));
+      return out;
+    };
+    if (r.kind === "sr") return { kind: "sr", w: r.w, h: r.h, rgb: sample(r.w, r.h, 160, 90, (x, y) => [0, 1, 2].map((c) => r.data[4 * (y * r.w + x) + c])) };
+    if (r.kind === "semantic") return { kind: "semantic", w: r.w, h: r.h, classes: sample(r.w, r.h, 320, 180, (x, y) => [r.classes[y * r.w + x]]) };
     if (r.kind !== "depth" && r.kind !== "alpha") return r;
     const g = []; // nearest sample on a 64 x 36 grid, as make_golden.py does
     for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {

@@ -143,3 +143,32 @@ test("tap to cut out: points, exclude, undo, PNG", async ({ page }, info) => {
   await waitForApp(page, () => window.mlmcLast?.points.length === 2);
   expect(errors).toEqual([]);
 });
+
+test("upscale, scene parsing and whole body", async ({ page }) => {
+  const errors = watchErrors(page);
+  const run = async (model, kind) => {
+    await openApp(page, `?m=${model}#model=${model}`);
+    await page.setInputFiles("#media-file", FIXTURE);
+    await page.click(".model-card.active");
+    await waitForApp(page, (k) => window.mlmcLast?.kind === k, 150_000, kind);
+  };
+  // super-resolution: 320x180 -> 1280x720, zoom by a tap and the buttons, save the PNG
+  await run("safmn_x4", "sr");
+  expect(await page.evaluate(() => [window.mlmcLast.w, window.mlmcLast.h])).toEqual([1280, 720]);
+  await tapFrame(page, 640, 300, 1280, 720);
+  await expect(page.locator("#results .sam-mode button[data-zoom='2']")).toHaveClass(/active/);
+  await page.click("#results .sam-mode button[data-zoom='4']");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#results .sam-bar button.primary")]);
+  expect(download.suggestedFilename()).toMatch(/^mlmc-upscaled-\d+\.png$/);
+  // semantic segmentation: legend, and a tap names the region
+  await run("segformer_b0_ade", "semantic");
+  await expect(page.locator("#results .tag.swatch").first()).toContainText("sidewalk");
+  await tapFrame(page, 640, 650, 1280, 720);
+  await expect(page.locator("#toast")).toContainText("sidewalk");
+  // whole body: 133 keypoints per person (person boxes from D-FINE-N)
+  await run("dwpose_s", "poses");
+  const k = await page.evaluate(() => [window.mlmcLast.items.length, window.mlmcLast.items[0].keypoints.length]);
+  expect(k[0]).toBeGreaterThan(3);
+  expect(k[1]).toBe(133);
+  expect(errors).toEqual([]);
+});

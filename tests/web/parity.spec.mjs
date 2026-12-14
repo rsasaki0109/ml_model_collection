@@ -5,8 +5,12 @@ import { test, expect } from "@playwright/test";
 import { fixture, runOnFixture, watchErrors } from "./helpers.mjs";
 
 const MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
-  "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny"];
+  "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny",
+  "realesr_general_x4v3", "safmn_x4", "segformer_b0_ade", "dwpose_s"];
 const MIN_IOU = 0.99;       // matched boxes (measured: 1.000 for these models)
+// person boxes from D-FINE-N, whose served copy has float64 parts cast to float32:
+// small boxes move by a fraction of a pixel (measured: IoU >= 0.985 on 20-px people)
+const MIN_IOU_BY_MODEL = { dwpose_s: 0.97 };
 const MAX_DSCORE = 0.01;    // matched scores (measured: <= 0.001)
 const MAX_KPT_PX = 3;       // mean keypoint distance, confident keypoints
 const MIN_CORR = 0.999;     // dense maps (measured: RVM identical)
@@ -15,6 +19,10 @@ const OCR_SURE = 0.9;       // lines the reference reads with this confidence mu
 const OCR_DSCORE = 0.05;    // recognition confidence (measured: <= 0.04)
 const MASK_MIN_IOU = 0.98;  // SAM 2 masks from the same point prompts
 const MASK_DSCORE = 0.02;   // SAM 2 predicted IoU
+const SR_MIN_PSNR = 40;     // super-resolution output vs Python (dB, sampled pixels)
+const SEG_MIN_AGREE = 0.99; // semantic class map: fraction of sampled pixels with the same class
+
+const b64 = (s) => Uint8Array.from(Buffer.from(s, "base64"));
 
 /** Run lengths (starting with 0s) -> 0/1 array. */
 function unrle(runs) {
@@ -64,7 +72,20 @@ for (const model of MODELS) {
     const got = await runOnFixture(page, model, fixture(g.image.replace("fixtures/", "")));
     expect(got.kind).toBe(ref.kind);
 
-    if (ref.kind === "mask") {
+    if (ref.kind === "sr") {
+      expect([got.w, got.h], "output size").toEqual([ref.w, ref.h]);
+      const a = b64(ref.rgb);
+      let se = 0;
+      for (let i = 0; i < a.length; i++) se += (a[i] - got.rgb[i]) ** 2;
+      const psnr = se ? 10 * Math.log10(255 ** 2 / (se / a.length)) : Infinity;
+      expect(psnr, "PSNR against the Python output (dB)").toBeGreaterThanOrEqual(SR_MIN_PSNR);
+    } else if (ref.kind === "semantic") {
+      expect([got.w, got.h], "map size").toEqual([ref.w, ref.h]);
+      const a = b64(ref.classes);
+      let same = 0;
+      for (let i = 0; i < a.length; i++) same += a[i] === got.classes[i];
+      expect(same / a.length, "pixels with the same class").toBeGreaterThanOrEqual(SEG_MIN_AGREE);
+    } else if (ref.kind === "mask") {
       for (const c of ref.cases) {
         const r = await page.evaluate(async (pts) => {
           const m = await window.mlmcPrompt(pts);
@@ -108,7 +129,7 @@ for (const model of MODELS) {
     } else {
       expect(got.items.length, "number of detections").toBe(ref.items.length);
       for (const m of matchItems(ref.items, got.items)) {
-        expect(m.iou, `IoU of ${JSON.stringify(m.ref.box)}`).toBeGreaterThanOrEqual(MIN_IOU);
+        expect(m.iou, `IoU of ${JSON.stringify(m.ref.box)}`).toBeGreaterThanOrEqual(MIN_IOU_BY_MODEL[model] ?? MIN_IOU);
         expect(Math.abs(m.got.score - m.ref.score), "score").toBeLessThanOrEqual(MAX_DSCORE);
         if (ref.kind === "poses") {
           const d = m.ref.keypoints

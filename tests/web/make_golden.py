@@ -14,6 +14,7 @@ changes.
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -26,13 +27,25 @@ sys.path.insert(0, str(ROOT))
 from tools.mlmc.catalog import get_model  # noqa: E402
 
 MODELS = ["yunet_n", "mobilenetv4_conv_small", "yolox_s", "yolo26n_pose", "rvm_mobilenetv3",
-          "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny"]
+          "ppocrv5_mobile_en", "ppocrv6_small", "ppocrv6_tiny", "edgetam", "sam21_hiera_tiny",
+          "realesr_general_x4v3", "safmn_x4", "segformer_b0_ade", "dwpose_s"]
 # fixture per model (default frame.png); ocr_text.png: rendered English / Japanese lines
 FIXTURES = {"ppocrv5_mobile_en": "ocr_text.png", "ppocrv6_small": "ocr_text.png", "ppocrv6_tiny": "ocr_text.png"}
 # promptable segmentation: point prompts [x, y, label] on frame.png, one object per case
 # (the van; the worker in the orange vest, the cart excluded)
 PROMPTS = [[[640, 300, 1]], [[245, 360, 1], [245, 430, 1], [150, 420, 0]]]
 GRID = (64, 36)
+SR_GRID = (160, 90)     # super-resolution output sampled at these pixel centres (RGB)
+SEG_GRID = (320, 180)   # semantic class map sampled likewise
+
+
+def sample(img: np.ndarray, size) -> str:
+    """Nearest samples at the centres of a size[0] x size[1] grid, base64 of uint8 bytes."""
+    h, w = img.shape[:2]
+    gx, gy = size
+    xs = ((np.arange(gx) + 0.5) * w / gx).astype(int)
+    ys = ((np.arange(gy) + 0.5) * h / gy).astype(int)
+    return base64.b64encode(np.ascontiguousarray(img[ys][:, xs]).astype(np.uint8).tobytes()).decode()
 
 
 def rle(mask: np.ndarray) -> list:
@@ -62,6 +75,12 @@ def grid(values: np.ndarray) -> list:
 
 def to_json(res) -> dict:
     r6 = lambda a: [round(float(x), 3) for x in a]  # noqa: E731
+    if hasattr(res, "lr"):  # SRImage
+        rgb = cv2.cvtColor(res.image, cv2.COLOR_BGR2RGB)
+        return {"kind": "sr", "w": rgb.shape[1], "h": rgb.shape[0], "grid": list(SR_GRID), "rgb": sample(rgb, SR_GRID)}
+    if hasattr(res, "classes"):  # SemanticMap
+        return {"kind": "semantic", "w": res.classes.shape[1], "h": res.classes.shape[0], "grid": list(SEG_GRID),
+                "classes": sample(res.classes, SEG_GRID)}
     if hasattr(res, "labels") and hasattr(res, "boxes"):
         return {"kind": "boxes", "items": [{"box": r6(b), "score": round(float(s), 4), "label": lab}
                                            for b, s, lab in zip(res.boxes, res.scores, res.labels)]}
@@ -70,8 +89,8 @@ def to_json(res) -> dict:
                                            for b, s in zip(res.boxes, res.scores)]}
     if hasattr(res, "keypoints"):
         return {"kind": "poses", "items": [{"box": r6(b), "score": round(float(s), 4),
-                                            "keypoints": [r6(k) for k in kp]}
-                                           for b, s, kp in zip(res.boxes, res.box_scores, res.keypoints)]}
+                                            "keypoints": [r6([*k, ks]) for k, ks in zip(kp, kps)]}
+                                           for b, s, kp, kps in zip(res.boxes, res.box_scores, res.keypoints, res.scores)]}
     if hasattr(res, "names"):
         return {"kind": "classes", "items": [{"name": n, "score": round(float(s), 5)}
                                              for n, s in zip(res.names, res.scores)]}

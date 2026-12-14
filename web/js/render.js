@@ -20,6 +20,34 @@ function label(ctx, text, x, y, color, fs) {
   ctx.fillText(text, x + 4, ty - 3);
 }
 
+/** "hsl(h s% l%)" (imgproc labelColor) -> [r, g, b]. */
+function hslRgb(css) {
+  const [h, sat, l] = css.match(/[\d.]+/g).map(Number);
+  const S = sat / 100, L = l / 100, a = S * Math.min(L, 1 - L);
+  const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (L - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+  return [f(0), f(8), f(4)];
+}
+
+/** RGBA pixels {width, height, data} -> canvas (cached on the object). */
+function imageCanvas(img) {
+  if (!img._canvas) {
+    const w = img.width ?? img.w, h = img.height ?? img.h; // RGBA image or an "sr" result
+    const c = makeCanvas(w, h);
+    c.getContext("2d").putImageData(new ImageData(img.data, w, h), 0, 0);
+    img._canvas = c;
+  }
+  return img._canvas;
+}
+
+/** Region of the frame shown by the super-resolution view: zoom around (cx, cy), fractions. */
+export function srViewRect(view) {
+  const z = view?.zoom ?? 1, w = 1 / z;
+  const x = Math.min(Math.max((view?.cx ?? 0.5) - w / 2, 0), 1 - w), y = Math.min(Math.max((view?.cy ?? 0.5) - w / 2, 0), 1 - w);
+  return { x, y, w, h: w };
+}
+
+const WB_COLORS = { body: "#ffc800", foot: "#0080ff", face: "#ffffff", lefthand: "#00ff00", righthand: "#ff00ff" };
+
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
   c.width = w;
@@ -81,6 +109,29 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
         ctx.fill();
       });
       label(ctx, f.score.toFixed(2), x1, y1, "#3f3", fs);
+    }
+  } else if (res.kind === "poses" && res.items[0]?.keypoints.length === 133) {
+    // tools/mlmc/wholebody.py render: body / feet / face / hands, face and hand points small
+    const sk = labels.wholebody_skeleton, parts = labels.wholebody_parts, thr = 0.3;
+    const part = (i) => Object.keys(parts).find((p) => i >= parts[p][0] && i < parts[p][1]);
+    for (const p of res.items) {
+      const k = p.keypoints;
+      ctx.lineWidth = Math.max(1, lw * 0.75);
+      for (const [a, b] of sk) {
+        if (k[a][2] <= thr || k[b][2] <= thr) continue;
+        ctx.strokeStyle = WB_COLORS[part(b)];
+        ctx.beginPath();
+        ctx.moveTo(k[a][0], k[a][1]);
+        ctx.lineTo(k[b][0], k[b][1]);
+        ctx.stroke();
+      }
+      k.forEach(([x, y, sc], i) => {
+        if (sc <= thr) return;
+        ctx.fillStyle = WB_COLORS[part(i)];
+        ctx.beginPath();
+        ctx.arc(x, y, i >= 23 ? Math.max(1, lw * 0.5) : lw * 1.2, 0, 2 * Math.PI);
+        ctx.fill();
+      });
     }
   } else if (res.kind === "poses") {
     const sk = labels.coco17_skeleton, thr = 0.3;
@@ -169,6 +220,60 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
       ctx.fillStyle = "#fff";
       ctx.fillText(opts.hint, (W - tw) / 2, H / 2 + fs * 0.35);
     }
+  } else if (res.kind === "sr") {
+    // tools/mlmc/sr.py render: bicubic upscale of the LR input | model output, split at opts.sr.split
+    const v = srViewRect(opts.sr), split = (opts.sr?.split ?? 0.5) * W;
+    const lr = imageCanvas(res.lr), sr = imageCanvas(res);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(lr, v.x * lr.width, v.y * lr.height, v.w * lr.width, v.h * lr.height, 0, 0, W, H);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(split, 0, W - split, H);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = (opts.sr?.zoom ?? 1) < 4; // at 4x, show the model's own pixels
+    ctx.drawImage(sr, v.x * sr.width, v.y * sr.height, v.w * sr.width, v.h * sr.height, 0, 0, W, H);
+    ctx.restore();
+    ctx.imageSmoothingEnabled = true;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(split - lw / 2, 0, lw, H);
+    ctx.font = `700 ${fs}px system-ui, sans-serif`;
+    for (const [text, x, align] of [[opts.sr?.left ?? "bicubic", split - fs * 0.6, "right"], [opts.sr?.right ?? "model", split + fs * 0.6, "left"]]) {
+      ctx.textAlign = align;
+      ctx.lineWidth = Math.max(3, fs / 4);
+      ctx.strokeStyle = "rgba(0,0,0,.8)";
+      ctx.strokeText(text, x, fs * 1.6);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(text, x, fs * 1.6);
+    }
+    ctx.textAlign = "left";
+  } else if (res.kind === "semantic") {
+    // tools/mlmc/segmentation.py render: class colours blended over the frame, names of the large regions
+    const { w, h, classes, names } = res;
+    if (!res._pal) res._pal = names.map((n) => hslRgb(labelColor(n.trim())));
+    const c = makeCanvas(w, h), g = c.getContext("2d"), img = g.createImageData(w, h), d = img.data, a = Math.round(255 * (opts.blend ?? 0.6));
+    for (let i = 0; i < w * h; i++) {
+      const [r, gg, b] = res._pal[classes[i]];
+      d[4 * i] = r; d[4 * i + 1] = gg; d[4 * i + 2] = b; d[4 * i + 3] = a;
+    }
+    g.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(c, 0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    // label each large region at the member pixel nearest its centroid
+    for (const st of res.stats.filter((x) => x.frac > 0.02).slice(0, 8)) {
+      let sx = 0, sy = 0, n = 0;
+      for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) if (classes[y * w + x] === st.id) { sx += x; sy += y; n++; }
+      if (!n) continue;
+      const mx = sx / n, my = sy / n;
+      let best = Infinity, bx = mx, by = my;
+      for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) {
+        if (classes[y * w + x] !== st.id) continue;
+        const dd = (x - mx) ** 2 + (y - my) ** 2;
+        if (dd < best) { best = dd; bx = x; by = y; }
+      }
+      label(ctx, st.name, bx * W / w, by * H / h, labelColor(st.name), fs);
+    }
   } else if (res.kind === "depth") {
     // tools/mlmc/depth.py colorize: near = bright; 2nd-98th percentile per frame.
     const v = res.metric ? Float32Array.from(res.values, (d) => (Number.isFinite(d) ? 1 / Math.max(d, 1e-6) : NaN)) : res.values;
@@ -192,6 +297,13 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
     ctx.globalAlpha = 1;
     ctx.drawImage(fg, 0, 0);
   }
+}
+
+/** Class name at frame pixel (x, y) of a semantic result, or null. */
+export function classAt(res, x, y, W, H) {
+  if (res?.kind !== "semantic") return null;
+  const i = Math.min(res.h - 1, Math.floor(y * res.h / H)) * res.w + Math.min(res.w - 1, Math.floor(x * res.w / W));
+  return res.names[res.classes[i]].trim();
 }
 
 /** Depth value (metres) at frame pixel (x, y) of a metric depth result, or null. */

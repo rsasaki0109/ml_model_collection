@@ -39,10 +39,18 @@ from tools.mlmc.catalog import all_models  # noqa: E402
 from tools.mlmc.detection import COCO80  # noqa: E402
 from tools.mlmc.licenses import category  # noqa: E402
 from tools.mlmc.pose import COCO17, SKELETON  # noqa: E402
+from tools.mlmc.wholebody import PARTS as WB_PARTS, SKELETON as WB_SKELETON  # noqa: E402
 
 OUT = REPO_ROOT / "web" / "catalog.json"
 CLASSNAMES_SRC = REPO_ROOT / "tools" / "mlmc" / "data" / "imagenet_classnames.txt"
 CLASSNAMES_OUT = REPO_ROOT / "web" / "data" / "imagenet_classnames.txt"
+ADE150 = REPO_ROOT / "tools" / "mlmc" / "data" / "ade20k_150.json"
+# License texts that must travel with redistributed weights: copied to
+# web/licenses/<model>.txt (linked from the model card) and, when the model is
+# bundled, next to the served file (models/<model>/LICENSE.txt).
+LICENSE_COPIES = {
+    "segformer_b0_ade": REPO_ROOT / "tools" / "mlmc" / "data" / "licenses" / "NVIDIA-SCL-NC_SegFormer.txt",
+}
 
 # Hosts that answer cross-origin fetch() with Access-Control-Allow-Origin.
 # (github.com release downloads do not.)
@@ -80,16 +88,30 @@ WEB_RUNNERS: dict[str, tuple[str, dict]] = {
     # with the Python runner's default detector boxes; ``summary`` replaces model.yaml's
     "edgetam": ("sam2", {"summary": "Meta EdgeTAM: on-device SAM 2 variant. Tap an object to cut it out; tap again to add, or exclude (right-click / − mode), parts."}),
     "sam21_hiera_tiny": ("sam2", {"summary": "Meta SAM 2.1 (Hiera-Tiny, 38.9M). Tap an object to cut it out; more accurate than EdgeTAM, about 5× slower to encode an image."}),
-    # Not listed: BiRefNet-lite (1024 px Swin graph, > 10 min per image on 4-thread
+    # super-resolution: the frame is downscaled to a long side of lr_max_side (the
+    # Python deployment setting: 1280x720 -> 320x180), then upscaled x4
+    "realesr_general_x4v3": ("super_res", {"lr_max_side": 320}),
+    "safmn_x4": ("super_res", {"lr_max_side": 320, "pad_multiple": 8}),
+    "real_esrgan_x4plus": ("super_res", {"lr_max_side": 320, "summary": "Real-ESRGAN x4plus (2021): RRDBNet with a GAN loss (16.7M params). Sharpest of the three, but slow in the browser: about 18 s per image on 4-thread WebAssembly."}),
+    # semantic segmentation (``task`` keeps it apart from tap-to-cut-out)
+    "segformer_b0_ade": ("hf_semantic", {"task": "semantic_segmentation", "labels": "ade150", "max_side": 1280}),
+    # whole-body pose: person boxes from D-FINE-N (``detector``, loaded with it)
+    "dwpose_s": ("rtmpose", {"score_thr": 0.3, "max_people": 20, "split_ratio": 2.0, "detector": "dfine_n"}),
+    "dwpose_m": ("rtmpose", {"score_thr": 0.3, "max_people": 20, "split_ratio": 2.0, "detector": "dfine_n"}),
+    # Not listed: Mask2Former-Swin-T (184 MB, over the bundle limit), RTMW-l (whole-body,
+    # 384x288; DWPose covers the task). BiRefNet-lite (1024 px Swin graph, > 10 min per image on 4-thread
     # WebAssembly) and BEN2-Base (float16 graph, no WebAssembly kernels; untested on WebGPU).
 }
 
 
 # Models the Pages workflow fetches with tools/fetch_model.py and serves at
 # models/<name>/<file>. Kept to files < 100 MB whose fetch needs only
-# torch / transformers / timm (no AGPL exporter, no upstream repo checkout).
+# torch / transformers / timm, plus a checkout of upstream code at a pinned
+# commit (the super-resolution architectures) — no AGPL exporter.
 BUNDLE = ("yolox_s", "dfine_n", "dfine_s", "rtdetr_r18vd", "yolo26n_pose",
-          "depth_anything_v2_small", "repvit_m1_1", "rvm_mobilenetv3")
+          "depth_anything_v2_small", "repvit_m1_1", "rvm_mobilenetv3",
+          "realesr_general_x4v3", "safmn_x4", "real_esrgan_x4plus", "segformer_b0_ade",
+          "dwpose_s", "dwpose_m")
 
 
 def browser_url(url: str | None) -> str | None:
@@ -102,6 +124,7 @@ def entry(m) -> dict:
     runner, settings = WEB_RUNNERS[m.name]
     settings = dict(settings)
     summary = settings.pop("summary", m.meta.get("summary", ""))
+    task = settings.pop("task", m.task)
     art = m.meta["artifacts"]["onnx"]
     lic = m.meta.get("license", {})
     w = lic.get("weights", {}).get("spdx")
@@ -119,7 +142,7 @@ def entry(m) -> dict:
     e = {
         "name": m.name,
         "display_name": m.display_name,
-        "task": m.task,
+        "task": task,
         "summary": summary,
         "runner": runner,
         "settings": settings,
@@ -139,6 +162,10 @@ def entry(m) -> dict:
         e["settings"] = {**m.meta["ocr"], **settings}
     if extra:
         e["extra_files"] = extra
+    if settings.get("detector"):
+        e["requires"] = [settings["detector"]]
+    if m.name in LICENSE_COPIES:
+        e["license_file"] = f"licenses/{m.name}.txt"
     return e
 
 
@@ -151,13 +178,19 @@ def build() -> dict[Path, str]:
     catalog = {
         "_generated_by": "tools/build_web_catalog.py (do not edit by hand)",
         "labels": {"coco80": list(COCO80), "coco17": list(COCO17),
-                   "coco17_skeleton": [list(p) for p in SKELETON]},
+                   "coco17_skeleton": [list(p) for p in SKELETON],
+                   "ade150": json.loads(ADE150.read_text(encoding="utf-8")),
+                   "wholebody_skeleton": [list(p) for p in WB_SKELETON],
+                   "wholebody_parts": WB_PARTS},
         "models": entries,
     }
-    return {
+    files = {
         OUT: json.dumps(catalog, indent=1, ensure_ascii=False) + "\n",
         CLASSNAMES_OUT: CLASSNAMES_SRC.read_text(encoding="utf-8"),
     }
+    for name, src in LICENSE_COPIES.items():
+        files[REPO_ROOT / "web" / "licenses" / f"{name}.txt"] = src.read_text(encoding="utf-8")
+    return files
 
 
 def bundled() -> list[str]:
@@ -199,6 +232,8 @@ def stage(dest: Path, only=None) -> None:
         upstream = src.parent / "provenance.json"
         if upstream.exists():
             record["source_provenance"] = json.loads(upstream.read_text(encoding="utf-8"))
+        if name in LICENSE_COPIES:
+            shutil.copyfile(LICENSE_COPIES[name], dst.parent / "LICENSE.txt")
         (dst.parent / "provenance.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
         print(f"[{name}] -> {dst} ({len(changes)} float64 -> float32 changes)")
 
