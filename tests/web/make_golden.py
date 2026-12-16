@@ -7,6 +7,8 @@ The browser tests (tests/web/parity.spec.mjs) run the same models on the same
 image (fixtures/frame.png; OCR: fixtures/ocr_text.png) in ONNX Runtime Web and
 compare with these files.
 SAM 2 models are prompted with the points in PROMPTS (masks run-length encoded).
+``bytetrack``: D-FINE-N person detections on the demo clip and the Python ByteTrack's
+tracks for them (golden/bytetrack.json; checked in Node by tracker.spec.mjs).
 Depth / alpha maps are sampled on a 64 x 36 grid (nearest), as the test does.
 Needs onnxruntime and opencv-python; regenerate when a runner or the fixture
 changes.
@@ -104,10 +106,51 @@ def to_json(res) -> dict:
     raise TypeError(f"unknown result type {type(res).__name__}")
 
 
+# tracker check: D-FINE-N detections on every TRACK_STEP-th frame of the demo clip
+# (the browser runs slower than the video), fed to the Python and the JS ByteTrack
+TRACK_STEP, TRACK_FRAMES = 3, 50
+
+
+def tracking_golden(out_dir: Path) -> None:
+    """golden/bytetrack.json: per step the person detections (score >= 0.1) and the tracks
+    of tools/mlmc/tracking.py ByteTracker with tracking/bytetrack's parameters."""
+    import yaml
+    from tools.mlmc.tracking import ByteTracker
+
+    cfg = yaml.safe_load((ROOT / "tracking" / "bytetrack" / "model.yaml").read_text(encoding="utf-8"))["tracker"]
+    det = get_model("dfine_n").load_runner(provider="cpu", score_thr=cfg["det_score_floor"])
+    tracker = ByteTracker(**cfg["params"])
+    cap = cv2.VideoCapture(str(ROOT / "assets" / "demo.mp4"))
+    steps, i = [], 0
+    while len(steps) < TRACK_FRAMES:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        i += 1
+        if (i - 1) % TRACK_STEP:
+            continue
+        d = det(frame)
+        keep = [k for k, lab in enumerate(d.labels) if lab == "person"]
+        # rounded before tracking, so both trackers see exactly the numbers in the file
+        boxes = np.round(np.asarray(d.boxes, np.float64).reshape(-1, 4)[keep], 3)
+        scores = np.round(np.asarray(d.scores, np.float64)[keep], 5)
+        tracks = tracker.update(boxes, scores, ["person"] * len(keep))
+        out = [t for t in tracks if (t.box[2] - t.box[0]) / max(t.box[3] - t.box[1], 1e-6) <= cfg["aspect_ratio_max"]]
+        steps.append({"dets": [{"box": b.tolist(), "score": float(s)} for b, s in zip(boxes, scores)],
+                      "tracks": [{"id": int(t.id), "box": np.round(t.box, 4).tolist()} for t in out]})
+    data = {"tracker": "bytetrack", "detector": "dfine_n", "video": "assets/demo.mp4", "step": TRACK_STEP,
+            "params": cfg["params"], "aspect_ratio_max": cfg["aspect_ratio_max"], "steps": steps}
+    (out_dir / "bytetrack.json").write_text(json.dumps(data) + "\n", encoding="utf-8")
+    print(f"[bytetrack] {len(steps)} steps, {max(t['id'] for s in steps for t in s['tracks'])} ids -> golden/bytetrack.json")
+
+
 def main() -> None:
-    names = sys.argv[1:] or MODELS
+    names = sys.argv[1:] or MODELS + ["bytetrack"]
     out_dir = Path(__file__).parent / "golden"
     out_dir.mkdir(exist_ok=True)
+    if "bytetrack" in names:
+        tracking_golden(out_dir)
+        names = [n for n in names if n != "bytetrack"]
     for name in names:
         fixture = FIXTURES.get(name, "frame.png")
         frame = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))

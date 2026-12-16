@@ -7,10 +7,18 @@
 
 import { hslRgb } from "./render.js";
 import { labelColor } from "./imgproc.js";
+import { ByteTracker, LineCounter } from "./tracker.js";
+
+// tracking/bytetrack/model.yaml: ByteTrack demo defaults, detector boxes down to 0.1, pedestrians' aspect limit
+const BYTETRACK = {
+  det_score_floor: 0.1, aspect_ratio_max: 1.6,
+  params: { track_thresh: 0.5, low_thresh: 0.1, match_thresh: 0.8, second_thresh: 0.5, unconfirmed_thresh: 0.7, track_buffer: 30, min_box_area: 10 },
+};
 
 /** name -> stages (catalog models, in order), runner and settings. */
 export const RECIPES = [
   { name: "recipe_face_blur", stages: ["yunet_n"], runner: "face_blur", settings: { score_thr: 0.5, block: 7 } },
+  { name: "recipe_people_count", stages: ["dfine_n"], runner: "people_count", settings: { line_axis: "x", line_pos: 0.5, trail: 30 } },
   { name: "recipe_labeled_3d", stages: ["moge2_vits", "segformer_b0_ade"], runner: "labeled_3d", settings: {} },
 ];
 
@@ -130,7 +138,66 @@ class Labeled3d extends Recipe {
   }
 }
 
-const RECIPE_RUNNERS = { face_blur: FaceBlur, labeled_3d: Labeled3d };
+/**
+ * D-FINE-N people -> ByteTrack (tracker.js, checked against tools/mlmc/tracking.py) -> line counter.
+ * Stateful: tracks, trails and counts carry over frames until reset() (a new video, camera or photo).
+ */
+class PeopleCount extends Recipe {
+  partSettings() { return { score_thr: BYTETRACK.det_score_floor }; }
+
+  async init(ctx) {
+    await super.init(ctx);
+    this.tracker = new ByteTracker(BYTETRACK.params);
+    this.counter = new LineCounter(this.s.line_axis, this.s.line_pos);
+    this.trails = new Map();
+  }
+
+  reset() {
+    super.reset();
+    this.tracker?.reset();
+    this.counter?.reset();
+    this.trails?.clear();
+  }
+
+  /** Move the counting line (counts start again). */
+  setLine(axis, pos) {
+    this.s = { ...this.s, line_axis: axis, line_pos: pos };
+    this.counter.set(axis, pos);
+  }
+
+  async run(src, W, H) {
+    const t0 = performance.now();
+    const { outs, stages } = await this.runParts(src, W, H);
+    const t1 = performance.now();
+    const dets = outs[0].result.items.filter((d) => d.label === "person");
+    const tracks = this.tracker.update(dets)
+      .filter((t) => (t.box[2] - t.box[0]) / Math.max(t.box[3] - t.box[1], 1e-6) <= BYTETRACK.aspect_ratio_max);
+    const crossed = this.counter.update(tracks, W, H);
+    const live = new Set(tracks.map((t) => t.id));
+    for (const t of tracks) {
+      const tr = this.trails.get(t.id) ?? [];
+      tr.push([(t.box[0] + t.box[2]) / 2, t.box[3]]);
+      if (tr.length > this.s.trail) tr.shift();
+      this.trails.set(t.id, tr);
+    }
+    for (const id of this.trails.keys()) if (!live.has(id) && !this.tracker.lost.some((t) => t.id === id)) this.trails.delete(id);
+    stages.push({ name: "ByteTrack", ms: performance.now() - t1 });
+    return {
+      result: {
+        kind: "tracks",
+        items: tracks,
+        trails: tracks.map((t) => [t.id, this.trails.get(t.id).slice()]),
+        crossed,
+        line: { axis: this.counter.axis, pos: this.counter.pos },
+        counts: { fwd: this.counter.fwd, back: this.counter.back, seen: this.counter.seen.size },
+        stages,
+      },
+      ms: { pre: 0, infer: performance.now() - t0, post: 0 },
+    };
+  }
+}
+
+const RECIPE_RUNNERS = { face_blur: FaceBlur, labeled_3d: Labeled3d, people_count: PeopleCount };
 
 export function createRecipe(model, ctx) {
   const R = RECIPE_RUNNERS[model.runner];

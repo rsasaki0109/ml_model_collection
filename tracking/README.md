@@ -7,6 +7,11 @@ A tracker "model" here is an algorithm plus a detector from this collection
 
 ![comparison](../assets/tracking_comparison.gif)
 
+**In the browser:** ByteTrack also runs in the [web demo](../web/README.md#pipeline-recipes), as the
+*People counting* pipeline (D-FINE-N → ByteTrack → line counter). The JavaScript port
+(`web/js/tracker.js`) gives the same track ids and boxes as `tools/mlmc/tracking.py` on recorded
+detections ([`tests/web/tracker.spec.mjs`](../tests/web/tracker.spec.mjs)).
+
 ## Comparison
 
 <!-- BEGIN:tracking_table -->
