@@ -268,6 +268,14 @@ test("pipelines: people counting on the sample video", async ({ page }) => {
   await waitForApp(page, () => Math.abs(window.mlmcLast?.line.pos - 0.75) < 0.02);
   await page.click("#results .count-reset");
   await waitForApp(page, () => window.mlmcLast?.counts.fwd === 0 && window.mlmcLast.counts.back === 0);
+  // record the viewer (frame + boxes) to a video file
+  await page.click("#record");
+  await expect(page.locator("#rec-chip")).toBeVisible();
+  await page.waitForTimeout(2500);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#record")]);
+  expect(dl.suggestedFilename()).toMatch(/^mlmc-recipe_people_count-\d+\.(webm|mp4)$/);
+  expect(fs.statSync(await dl.path()).size).toBeGreaterThan(10_000);
+  await expect(page.locator("#rec-chip")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -280,9 +288,45 @@ test("pipelines: compare ByteTrack and OC-SORT side by side", async ({ page }) =
   await waitForApp(page, () => window.mlmcLast?.kind === "tracks" && window.mlmcLastB?.kind === "tracks", 150_000);
   const st = await page.evaluate(() => [window.mlmcLast.stages.at(-1).name, window.mlmcLastB.stages.at(-1).name]);
   expect(st).toEqual(["ByteTrack", "OC-SORT"]);
+  // the same D-FINE-N on the same frame runs once: B reuses A's detections
+  const sh = await page.evaluate(() => [window.mlmcLast.stages[0].shared, window.mlmcLastB.stages[0].shared, window.mlmcLastB.stages[0].ms === window.mlmcLast.stages[0].ms]);
+  expect(sh).toEqual([false, true, true]);
   expect(await page.evaluate(() => location.hash)).toContain("vs=recipe_people_count_ocsort");
   // one tap moves the line of both
   await tapFrame(page, 320, 360, 640, 720); // left panel of the side-by-side view
   await waitForApp(page, () => window.mlmcLast?.line.pos < 0.6 && window.mlmcLastB?.line.pos === window.mlmcLast.line.pos);
+  expect(errors).toEqual([]);
+});
+
+test("pipelines: workout rep counter", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=recipe_rep_count");
+  await page.click("#start"); // DWPose-s and its person detector, on the sample clip
+  await waitForApp(page, () => window.mlmcLast?.kind === "reps" && window.mlmcLast.subject, 150_000);
+  const r = await page.evaluate(() => ({ stages: window.mlmcLast.stages.map((s) => s.name), ex: window.mlmcLast.exercise }));
+  expect(r).toEqual({ stages: ["DWPose-s", "reps"], ex: "squat" });
+  await expect(page.locator("#results .stages .badge.permissive")).toContainText("Apache-2.0");
+  await page.click("#results .sam-mode button[data-ex='pushup']");
+  await waitForApp(page, () => window.mlmcLast?.exercise === "pushup");
+  await expect(page.locator("#results .sam-mode button.active[data-ex='pushup']")).toBeVisible();
+  await page.click("#results .rep-reset");
+  await waitForApp(page, () => window.mlmcLast?.reps === 0);
+  expect(errors).toEqual([]);
+});
+
+test("inference runs off the page's thread: the page keeps drawing", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=dfine_n");
+  await page.click("#start");
+  await waitForApp(page, () => window.mlmcLast?.kind === "boxes", 150_000);
+  // animation frames per second while D-FINE-N runs back to back (with inference on the
+  // page's thread this was about 5 on the test machine; at 60 Hz the page now gets ~55)
+  const fps = await page.evaluate(() => new Promise((done) => {
+    let n = 0;
+    const t0 = performance.now();
+    const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else done(n / 2); };
+    requestAnimationFrame(f);
+  }));
+  expect(fps).toBeGreaterThan(20);
   expect(errors).toEqual([]);
 });

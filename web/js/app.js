@@ -8,6 +8,7 @@ import { initBench } from "./bench.js";
 import { classAt, depthAt, drawResult } from "./render.js";
 import { open3d, plyBlob } from "./view3d.js";
 import { createRecipe, recipeEntries } from "./recipes.js";
+import { recordFormat, startRecording } from "./record.js";
 import { labelColor, quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
@@ -19,7 +20,14 @@ const ORT_VERSION = "1.31.1";
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 const SAMPLE_VIDEO = "../assets/demo.mp4";
 // files ONNX Runtime Web loads (cached for offline use; the service worker also caches whatever it fetches)
-const RUNTIME_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"];
+// WebAssembly: the plain build (half the download of the WebGPU one, no asyncify), run in ONNX
+// Runtime's own worker so the page stays responsive. WebGPU: its build, on the page's thread.
+const RUNTIME = {
+  wasm: ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"],
+  webgpu: ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"],
+};
+const runtimeFiles = () => [...new Set([...RUNTIME.wasm, ...(state.backend === "webgpu" ? RUNTIME.webgpu : [])])];
+const PROXY = new URLSearchParams(location.search).get("proxy") !== "0"; // ?proxy=0: inference on the page's thread
 const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
   ["pipeline", "🧪"], ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
@@ -36,7 +44,7 @@ const ui = {
   viewer: $("viewer"), view: $("view"), hudModel: $("hud-model"), hudPerf: $("hud-perf"),
   empty: $("empty"), start: $("start"), loading: $("loading"), loadingTitle: $("loading-title"),
   loadingBar: $("loading-bar"), loadingDetail: $("loading-detail"), toast: $("toast"),
-  pause: $("pause"), flip: $("flip"), snapshot: $("snapshot"), fullscreen: $("fullscreen"),
+  pause: $("pause"), flip: $("flip"), record: $("record"), recChip: $("rec-chip"), snapshot: $("snapshot"), fullscreen: $("fullscreen"),
   srcSample: $("src-sample"), srcCamera: $("src-camera"), srcMedia: $("src-media"), mediaFile: $("media-file"),
   thrList: $("thr-list"), blendWrap: $("blend-wrap"), blend: $("blend"),
   results: $("results"), tasks: $("tasks"), models: $("models"), onnxFile: $("onnx-file"),
@@ -49,7 +57,7 @@ const viewCtx = ui.view.getContext("2d");
 
 const newSlot = () => ({ model: null, runner: null, used: null, out: null });
 const state = {
-  ort: null, catalog: null, classnames: null,
+  catalog: null, classnames: null,
   task: null,
   selected: [null, null],          // model chosen per slot (catalog entries)
   slots: [newSlot(), newSlot()],   // loaded runners per slot
@@ -111,7 +119,16 @@ async function sourceOf(m) {
 const requiredModels = (m) => (m.requires || []).map(byName).filter(Boolean);
 
 /** ``m`` and the models it requires (a recipe has no file of its own). */
-const filesOf = (m) => (m.recipe ? requiredModels(m) : [m, ...requiredModels(m)]);
+const filesOf = (m) => {
+  const out = [];
+  const add = (x) => {
+    if (out.includes(x)) return;
+    if (!x.recipe) out.push(x);
+    requiredModels(x).forEach(add); // a recipe's models may need others (DWPose: its person detector)
+  };
+  add(m);
+  return out;
+}
 
 /** True if every file of ``m`` and of the models it requires is cached. */
 async function cachedAll(m) {
@@ -279,6 +296,7 @@ async function selectModel(m, slot) {
 
 function setCompare(on) {
   close3d();
+  stopRecording(); // the canvas changes size
   state.compare = on;
   if (on) {
     state.focus = state.selected[1] ? 0 : 1;
@@ -297,29 +315,38 @@ function setCompare(on) {
 
 // --- ONNX Runtime ------------------------------------------------------------------
 
-async function loadOrt() {
-  if (state.ort) return state.ort;
-  const ort = await import(`${ORT_BASE}ort.webgpu.min.mjs`);
-  ort.env.wasm.wasmPaths = ORT_BASE;
-  ort.env.wasm.numThreads = threads();
-  ort.env.logLevel = "error";
-  state.ort = ort;
-  return ort;
+/**
+ * ONNX Runtime for a backend ("wasm" | "webgpu"): two separate builds, loaded on first use.
+ * A session's tensors must come from the build that made it (createSession returns it).
+ */
+const ortBuilds = {};
+function loadOrt(backend = "wasm") {
+  ortBuilds[backend] ??= (async () => {
+    const ort = await import(`${ORT_BASE}${RUNTIME[backend][0]}`);
+    ort.env.wasm.wasmPaths = ORT_BASE;
+    ort.env.wasm.numThreads = threads();
+    ort.env.wasm.proxy = backend === "wasm" && PROXY;
+    ort.env.logLevel = "error";
+    return ort;
+  })();
+  return ortBuilds[backend];
 }
 
 /** ``externalData``: [{path, data}] for graphs whose weights are in a separate file (SAM 2). */
 async function createSession(bytes, ext) {
-  const ort = await loadOrt();
   const opts = (eps) => ({ executionProviders: eps, graphOptimizationLevel: "all", logSeverityLevel: 3, externalData: ext });
   if (state.backend === "webgpu" && "gpu" in navigator) {
     try {
-      return { session: await ort.InferenceSession.create(bytes, opts(["webgpu", "wasm"])), used: "WebGPU" };
+      const ort = await loadOrt("webgpu");
+      return { ort, session: await ort.InferenceSession.create(bytes, opts(["webgpu", "wasm"])), used: "WebGPU" };
     } catch (e) {
       console.warn("WebGPU session failed, falling back to WebAssembly", e);
       toast("WebGPU → WebAssembly");
     }
   }
-  return { session: await ort.InferenceSession.create(bytes, opts(["wasm"])), used: `WASM×${threads()}` };
+  const ort = await loadOrt("wasm");
+  // the worker gets a copy: keep the page's bytes (the benchmark and reloads reuse them)
+  return { ort, session: await ort.InferenceSession.create(PROXY ? bytes.slice() : bytes, opts(["wasm"])), used: `WASM×${threads()}` };
 }
 
 function releaseSlot(i) {
@@ -353,28 +380,29 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     const ctx = { labels: state.catalog.labels, classnames: state.classnames };
     let runner, used;
     if (m.recipe) { // a chain of catalog models: each stage is loaded by runner.init below
-      await loadOrt();
       runner = createRecipe(m, ctx);
     } else {
       showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
       const s = await createSession(bytes, fileBytes ? undefined : externalData(files, m.file));
       used = s.used;
-      runner = createRunner(state.ort, s.session, m, ctx);
+      runner = createRunner(s.ort, s.session, m, ctx);
     }
-    if (runner.init) {
-      await runner.init({
-        files,
-        createSession: async (b, name) => (await createSession(b, externalData(files, name))).session,
-        // another catalog model this one runs first (DWPose: D-FINE-N person boxes)
-        loadModel: async (name, settings = {}) => {
-          const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
-          showLoading(`${t("load.session")} — ${tag} (${name})`, b.byteLength, b.byteLength);
-          const { session: ss, used: u } = await createSession(b);
-          used ??= u;
-          return createRunner(state.ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
-        },
-      });
-    }
+    const initCtx = {
+      files,
+      createSession: async (b, name) => (await createSession(b, externalData(files, name))).session,
+      // another catalog model this one runs (DWPose: D-FINE-N person boxes; a recipe: its stages),
+      // initialised in turn (a recipe stage may load its own: DWPose in the rep counter)
+      loadModel: async (name, settings = {}) => {
+        const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
+        showLoading(`${t("load.session")} — ${tag} (${name})`, b.byteLength, b.byteLength);
+        const { ort: o, session: ss, used: u } = await createSession(b);
+        used ??= u;
+        const r = createRunner(o, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
+        if (r.init) await r.init({ ...initCtx, files: {} });
+        return r;
+      },
+    };
+    if (runner.init) await runner.init(initCtx);
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
     // comparing trackers: start both from the same frame
@@ -441,6 +469,8 @@ function markSource(kind) {
   ui.srcMedia.classList.toggle("active", kind === "image" || kind === "media-video");
   ui.flip.hidden = kind !== "camera";
   ui.pause.hidden = kind === "image" || !kind;
+  stopRecording();
+  ui.record.hidden = kind === "image" || !kind || !recordFormat();
   ui.empty.hidden = true;
 }
 
@@ -558,6 +588,7 @@ function redraw() {
       drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, {
         blend: Number(ui.blend.value), hint: t("sam.hint"),
         sr: { ...state.srView, left: t("sr.bicubic"), right: slot.model?.display_name ?? "model" },
+        repName: slot.out.result.kind === "reps" ? t(`rep.${slot.out.result.exercise}`) : undefined,
       });
     } else if (state.compare) {
       viewCtx.fillStyle = "rgba(5,7,12,.6)";
@@ -583,20 +614,25 @@ function grabFrame(el, W, H) {
   const f = state.frame;
   if (f.width !== W || f.height !== H) { f.width = W; f.height = H; }
   f.getContext("2d").drawImage(el, 0, 0, W, H);
+  f._shared = new Map(); // recipe stages both compare panels run on this frame (recipes.js runParts)
   return f;
 }
 
 async function step(el, W, H) {
   const frame = grabFrame(el, W, H);
-  const layout = layoutFor(W, H);
-  fitViewer(layout.cw, layout.ch);
   const slots = state.loading ? [] : loadedSlots();
   const t0 = performance.now();
   for (const i of activeSlots()) if (!slots.includes(i)) state.slots[i].out = null;
+  // Inference runs off the page's thread: the user can switch models or compare mode
+  // meanwhile, so each result is kept only if its slot still has the same runner.
   for (const i of slots) {
+    const runner = state.slots[i].runner;
+    if (!runner) continue;
     try {
-      state.slots[i].out = await state.slots[i].runner.run(frame, W, H);
+      const out = await runner.run(frame, W, H);
+      if (state.slots[i].runner === runner) state.slots[i].out = out;
     } catch (e) {
+      if (state.slots[i].runner !== runner) continue; // released while it ran
       console.error(e);
       toast(t("err.infer", { msg: e.message ?? e }), { error: true });
       releaseSlot(i);
@@ -604,12 +640,15 @@ async function step(el, W, H) {
       return;
     }
   }
+  const layout = layoutFor(W, H); // after the runs: compare mode may have changed
+  fitViewer(layout.cw, layout.ch);
   state.last = { W, H, frame, layout };
   ui.view.classList.toggle("promptable", promptSlots().length > 0);
   redraw();
-  if (!slots.length) { ui.hudPerf.hidden = true; return; }
+  if (!slots.length || !state.slots[0].out) { ui.hudPerf.hidden = true; return; }
   window.mlmcLast = state.slots[0].out?.result; // for automated checks (see web/README.md)
   window.mlmcLastB = state.slots[1].out?.result;
+  window.mlmcLastMs = state.slots[0].out?.ms;
   const total = performance.now() - t0;
   state.fps = state.fps ? 0.85 * state.fps + 0.15 * (1000 / total) : 1000 / total;
   const fps = state.source === "image" ? "" : `${state.fps.toFixed(1)} ${t("perf.fps")}`;
@@ -681,6 +720,37 @@ function countControls(res, slot) {
   return [u.bar, u.tip];
 }
 
+/** Rep counter controls: the exercise and a reset (kept across frames, like countControls). */
+const repUi = [];
+function repControls(res, slot) {
+  if (!repUi[slot]) {
+    const bar = document.createElement("div");
+    bar.className = "sam-bar";
+    const mode = document.createElement("div");
+    mode.className = "sam-mode";
+    const runner = () => state.slots[slot].runner;
+    const exs = ["squat", "pushup", "curl"].map((ex) => {
+      const b = document.createElement("button");
+      b.dataset.ex = ex;
+      b.onclick = () => { runner()?.setExercise(ex); refreshTracks(); };
+      mode.append(b);
+      return b;
+    });
+    const zero = document.createElement("button");
+    zero.className = "rep-reset";
+    zero.onclick = () => { runner()?.reset(); refreshTracks(); };
+    bar.append(mode, zero);
+    const tip = document.createElement("p");
+    tip.className = "sam-tip muted";
+    repUi[slot] = { bar, exs, zero, tip };
+  }
+  const u = repUi[slot];
+  u.exs.forEach((b) => { b.textContent = t(`rep.${b.dataset.ex}`); b.classList.toggle("active", res.exercise === b.dataset.ex); });
+  u.zero.textContent = t("count.reset");
+  u.tip.textContent = t(`rep.tip.${res.exercise}`);
+  return [u.bar, u.tip];
+}
+
 /** People counting: after moving the line or resetting, redraw now (a still photo has no next frame). */
 function refreshTracks() {
   if (state.source === "image") processImage();
@@ -707,7 +777,8 @@ function stageRow(stages, m) {
     const c = document.createElement("span");
     c.className = "tag stage";
     c.innerHTML = "<span></span> <b class=\"mono\"></b>";
-    c.firstChild.textContent = st.name;
+    c.firstChild.textContent = st.shared ? `${st.name} ↺` : st.name;
+    if (st.shared) c.title = t("stage.shared");
     c.lastChild.textContent = `${st.ms.toFixed(0)} ms`;
     row.append(c);
   });
@@ -739,6 +810,15 @@ function resultNodes(res, model = null) {
       tag(t("count.now", { n: res.items.length, seen: c.seen }));
       const slot = Math.max(0, state.slots.findIndex((s) => s.out?.result === res));
       if (!(state.compare && slot === 1)) nodes.push(...countControls(res, slot)); // one set: the lines move together
+      break;
+    }
+    case "reps": {
+      tag(t("rep.count", { n: res.reps, ex: t(`rep.${res.exercise}`) }));
+      if (res.angle != null) tag(t("rep.angle", { a: Math.round(res.angle) }));
+      else tag(t("rep.none"));
+      if (res.depths.length) tag(t("rep.depths", { list: res.depths.map((d) => `${d}°`).join(" · ") }));
+      const slot = Math.max(0, state.slots.findIndex((s) => s.out?.result === res));
+      nodes.push(...repControls(res, slot));
       break;
     }
     case "classes":
@@ -955,6 +1035,7 @@ async function editPrompts(edit) {
   }
   window.mlmcLast = state.slots[0].out?.result;
   window.mlmcLastB = state.slots[1].out?.result;
+  window.mlmcLastMs = state.slots[0].out?.ms;
   redraw();
   showResults();
   if (!state.compare && state.slots[0].out) ui.hudPerf.textContent = `${state.slots[0].out.ms.infer.toFixed(0)} ms`;
@@ -1049,13 +1130,56 @@ async function loop() {
   const v = ui.video;
   if (!state.paused && !state.busy && v.readyState >= 2 && v.videoWidth) {
     state.busy = true;
-    await step(v, v.videoWidth, v.videoHeight);
-    state.busy = false;
+    try {
+      await step(v, v.videoWidth, v.videoHeight);
+    } catch (e) {
+      console.error(e); // keep the loop alive
+    } finally {
+      state.busy = false;
+    }
   }
   requestAnimationFrame(loop);
 }
 
 // --- viewer actions -------------------------------------------------------------------
+
+/** Record the viewer (frame + overlays, both panels in compare mode) to a video file. */
+let recording = null;
+function toggleRecording() {
+  if (recording) { stopRecording(); return; }
+  try {
+    recording = startRecording(ui.view);
+  } catch (e) {
+    toast(e.message, { error: true });
+    return;
+  }
+  if (state.paused) setPaused(false);
+  ui.record.classList.add("rec");
+  ui.record.title = t("rec.stop");
+  ui.recChip.hidden = false;
+  const tick = () => {
+    if (!recording) return;
+    const s = Math.floor((performance.now() - recording.started) / 1000);
+    ui.recChip.textContent = `● ${t("rec.chip")} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    setTimeout(tick, 250);
+  };
+  tick();
+}
+function stopRecording() {
+  const r = recording;
+  if (!r) return;
+  recording = null;
+  ui.record.classList.remove("rec");
+  ui.record.title = t("rec.start");
+  ui.recChip.hidden = true;
+  r.stop().then((blob) => {
+    if (!blob.size) return;
+    const names = loadedSlots().map((i) => state.slots[i].model.name).join("-vs-") || "video";
+    window.mlmcRecording = { size: blob.size, type: blob.type }; // for automated checks
+    download(blob, `mlmc-${names}-${Date.now()}.${r.ext}`);
+    toast(t("rec.saved", { mb: (blob.size / 1e6).toFixed(1) }));
+  });
+}
 
 function snapshot() {
   ui.view.toBlob((blob) => {
@@ -1109,7 +1233,7 @@ const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 async function updateOffline() {
-  const runtimeUrls = RUNTIME_FILES.map((f) => ORT_BASE + f);
+  const runtimeUrls = runtimeFiles().map((f) => ORT_BASE + f);
   const [{ runtime, shell }, models] = await Promise.all([offlineState(runtimeUrls), modelCacheStats()]);
   const sw = !!navigator.serviceWorker?.controller;
   const mark = (ok) => (ok ? "✓" : "—");
@@ -1129,13 +1253,13 @@ async function prepareOffline() {
   ui.offPrepare.disabled = true;
   ui.offStatus.textContent = t("off.preparing");
   try {
-    await cacheRuntime(RUNTIME_FILES.map((f) => ORT_BASE + f));
+    await cacheRuntime(runtimeFiles().map((f) => ORT_BASE + f));
     const reg = await navigator.serviceWorker?.getRegistration();
     await reg?.update(); // refreshes the app shell
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
       "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
-      "js/view3d.js", "js/recipes.js", "js/tracker.js", SAMPLE_VIDEO];
+      "js/view3d.js", "js/recipes.js", "js/tracker.js", "js/record.js", "js/reps.js", SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
   } catch (e) {
@@ -1225,6 +1349,7 @@ function bind() {
   };
   ui.pause.onclick = () => setPaused(!state.paused);
   ui.snapshot.onclick = snapshot;
+  ui.record.onclick = toggleRecording;
   ui.fullscreen.onclick = toggleFullscreen;
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") ui.viewer.classList.remove("immersive");

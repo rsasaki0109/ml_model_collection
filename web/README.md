@@ -21,9 +21,24 @@ Nothing is uploaded: images and camera frames stay on the device.
 
 Inputs: the sample video (`assets/demo.mp4`), the camera (front / back), or a
 photo / video from the device. Tap a model card to download (size shown first)
-and run it; adjust the score threshold live, save the annotated frame, or go
-full screen. The UI is in English or Japanese (button at the top). Backends: **WebAssembly** (CPU, SIMD,
-multi-threaded) everywhere; **WebGPU** where the browser supports it.
+and run it; adjust the score threshold live, save the annotated frame, **record the
+viewer to a video** (⏺: frame and results as drawn, both panels in compare mode; MP4 where
+the browser can record it, else WebM), or go full screen. The UI is in English or Japanese
+(button at the top). Backends: **WebAssembly** (CPU, SIMD, multi-threaded) everywhere;
+**WebGPU** where the browser supports it.
+
+**Speed and responsiveness:** WebAssembly inference runs in ONNX Runtime's own worker
+(`env.wasm.proxy`), so the page keeps drawing and reacting while a model runs: on the
+test machine (4 CPUs) the page got ~5 animation frames per second during back-to-back
+D-FINE-N inference before, ~55 now. The worker costs about 10 % of inference time there
+(D-FINE-N ~170 → ~190 ms); `?proxy=0` runs inference on the page's thread instead.
+WebAssembly uses ONNX Runtime's plain build (`ort.wasm.min.mjs`: a 15 MB runtime instead of
+the WebGPU build's 29 MB, and no asyncify), WebGPU its own build, each loaded on first use.
+In compare mode, a pipeline stage with the same model and settings on the same frame runs
+once and both panels use its output (↺ on the stage): comparing the two trackers costs one
+D-FINE-N per frame, not two. INT8 versions of D-FINE-N and DWPose-s (dynamic and static
+quantization, onnxruntime 1.29) were measured and were *not* faster on WebAssembly (within
+noise of FP32), so the models stay FP32.
 
 **Compare two models:** press *Compare two models*, then tap a second card: slot A
 and slot B run on the same frame and are drawn side by side (or stacked, whichever
@@ -114,11 +129,13 @@ license in the chain, and which model it comes from.
 |---|---|---|
 | Face blur | YuNet-n faces → mosaic over each face (box + 20 %). Works on video and the camera; the snapshot ⤓ saves the anonymized frame | 🟢 BSD-3-Clause |
 | People counting | D-FINE-N people (boxes down to score 0.1) → ByteTrack or OC-SORT ([`js/tracker.js`](js/tracker.js), ports of `tools/mlmc/tracking.py` with `tracking/bytetrack`'s and `tracking/ocsort`'s parameters) → line counter: a person counts when their foot point crosses the line, each way, with a 1 % margin against jitter. Tap to move the line; vertical or horizontal. **⇆ Compare trackers** runs both on the same frames side by side, with one shared line | 🟢 Apache-2.0 |
+| Workout rep counter | DWPose-s body keypoints (person boxes from D-FINE-N) → rep counter ([`js/reps.js`](js/reps.js)): the largest person is followed; the knee (squats) or elbow (push-ups, curls) angle, smoothed, passes two thresholds with a gap between them (squat: below 115° then above 155° is one rep), so jitter at one threshold does not count. Drawn: the skeleton, the measured angle, the count and a depth gauge; listed: the lowest angle of each rep | 🟢 Apache-2.0 |
 | Labelled 3D point cloud | MoGe-2-S metric point map + SegFormer-B0 classes sampled at every point. 3D view in class or photo colours; tap reads class and metres; PLY with a `label` per point (class names as `comment label <id> <name>` lines in the header) | 🔴 NVIDIA non-commercial, from SegFormer-B0 |
 
 Recipes are defined in [`js/recipes.js`](js/recipes.js) (`RECIPES`: stages, runner, settings).
 Each stage is a catalog model run by its own runner, so its pre/post-processing is the same one the parity tests check.
 The JS trackers are checked against the Python ones in Node ([`tests/web/tracker.spec.mjs`](../tests/web/tracker.spec.mjs)): the same recorded D-FINE-N detections on the demo clip give the same track ids and boxes at every step, for ByteTrack and OC-SORT. BoT-SORT is not in the browser: its camera-motion compensation uses OpenCV sparse optical flow and RANSAC, which a JS port could not reproduce exactly.
+The rep counter is checked in Node on synthetic poses whose joint angle follows a known curve ([`tests/web/reps.spec.mjs`](../tests/web/reps.spec.mjs): every rep counted with noise, four frames per rep, no count for shallow bends or jitter, the same person followed while another walks by).
 
 ## How faithful is it?
 
@@ -206,6 +223,7 @@ web/
 ├── manifest.webmanifest, icons/   PWA manifest and app icons
 ├── catalog.json         generated from model.yaml (tools/build_web_catalog.py)
 ├── data/                ImageNet class names (copied by the generator)
+├── licenses/            license texts that travel with redistributed weights (generated)
 └── js/
     ├── app.js           UI, inputs, model loading, inference loop, compare mode
     ├── bench.js         on-device benchmark dialog (#bench)
@@ -216,8 +234,9 @@ web/
     ├── sam.js           SAM 2 / EdgeTAM: encode once, decode each tap's point prompts
     ├── recipes.js       pipeline recipes: chains of catalog models, per-stage times, the license of the chain
     ├── tracker.js       ByteTrack and OC-SORT (ports of tools/mlmc/tracking.py) and the line counter; no DOM, also runs in Node
+    ├── reps.js          workout rep counter on body keypoints (joint angle, two thresholds); no DOM, also runs in Node
+    ├── record.js        record the viewer canvas to a video file (MediaRecorder)
     ├── view3d.js        3D point-cloud view of MoGe-2's point map (WebGL2, no library) and the PLY export
-├── licenses/            license texts that travel with redistributed weights (generated)
     ├── render.js        drawing (boxes, faces, skeletons incl. whole body, depth, alpha, text lines, masks and prompts, class maps, super-resolution split view)
     └── imgproc.js       resampling (canvas, PIL- and OpenCV-compatible: linear, cubic, warpAffine), NMS, colour maps
 ```
