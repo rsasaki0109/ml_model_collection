@@ -625,6 +625,54 @@ async function step(el, W, H) {
   showResults();
 }
 
+/**
+ * People counting controls. On video the results are rebuilt every frame, so the same
+ * elements are kept and only updated: a button or slider replaced under the pointer
+ * would lose the click or the drag.
+ */
+let countUi = null;
+function countControls(res, runner) {
+  if (!countUi) {
+    const bar = document.createElement("div");
+    bar.className = "sam-bar";
+    const mode = document.createElement("div");
+    mode.className = "sam-mode";
+    const axes = ["x", "y"].map((axis) => {
+      const b = document.createElement("button");
+      b.dataset.axis = axis;
+      b.onclick = () => { countUi.runner?.setLine(axis, countUi.runner.s.line_pos); refreshTracks(); };
+      mode.append(b);
+      return b;
+    });
+    const lab = document.createElement("label");
+    lab.className = "sr-split";
+    lab.innerHTML = "<span></span><input type=range min=0.05 max=0.95 step=0.01>";
+    const range = lab.lastChild;
+    range.oninput = () => { countUi.runner?.setLine(countUi.runner.s.line_axis, Number(range.value)); refreshTracks(); };
+    const zero = document.createElement("button");
+    zero.className = "count-reset";
+    zero.onclick = () => { countUi.runner?.reset(); refreshTracks(); };
+    bar.append(mode, lab, zero);
+    const tip = document.createElement("p");
+    tip.className = "sam-tip muted";
+    countUi = { bar, axes, lab, range, zero, tip };
+  }
+  const u = countUi;
+  u.runner = runner;
+  u.axes.forEach((b) => { b.textContent = t(`count.axis.${b.dataset.axis}`); b.classList.toggle("active", res.line.axis === b.dataset.axis); });
+  u.lab.firstChild.textContent = t("count.pos");
+  if (document.activeElement !== u.range) u.range.value = res.line.pos;
+  u.zero.textContent = t("count.reset");
+  u.tip.textContent = t(state.source === "image" ? "count.tipImage" : "count.tip");
+  return [u.bar, u.tip];
+}
+
+/** People counting: after moving the line or resetting, redraw now (a still photo has no next frame). */
+function refreshTracks() {
+  if (state.source === "image") processImage();
+  else { redraw(); showResults(); }
+}
+
 /** Colour chips of the largest classes of a semantic result. */
 function legend(stats) {
   return stats.slice(0, 12).map((st) => {
@@ -671,6 +719,14 @@ function resultNodes(res, model = null) {
   if (res.stages) nodes.push(stageRow(res.stages, model));
   switch (res.kind) {
     case "anonymized": tag(t("res.blurred", { n: res.items.length })); break;
+    case "tracks": {
+      const c = res.counts, x = res.line.axis === "x";
+      tag(t(x ? "count.lr" : "count.ud", { f: c.fwd, b: c.back }));
+      tag(t("count.now", { n: res.items.length, seen: c.seen }));
+      const runner = state.slots.find((s) => s.out?.result === res)?.runner;
+      nodes.push(...countControls(res, runner));
+      break;
+    }
     case "classes":
       for (const c of res.items) {
         const row = document.createElement("div");
@@ -1065,7 +1121,7 @@ async function prepareOffline() {
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
       "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
-      "js/view3d.js", "js/recipes.js", SAMPLE_VIDEO];
+      "js/view3d.js", "js/recipes.js", "js/tracker.js", SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
   } catch (e) {
@@ -1173,6 +1229,12 @@ function bind() {
     if (h && promptAt(h.x, h.y, e.shiftKey || e.altKey ? 0 : state.samLabel)) return;
     const out = h && state.slots[h.slot].out;
     if (!out) return;
+    if (out.result.kind === "tracks") { // move the counting line to the tap
+      const { axis } = out.result.line;
+      state.slots[h.slot].runner.setLine(axis, axis === "x" ? h.x / state.last.W : h.y / state.last.H);
+      refreshTracks();
+      return;
+    }
     if (out.result.kind === "sr") { // zoom in around the tapped point (in the current view)
       const v = state.srView, w = 1 / v.zoom;
       const x0 = Math.min(Math.max(v.cx - w / 2, 0), 1 - w), y0 = Math.min(Math.max(v.cy - w / 2, 0), 1 - w);

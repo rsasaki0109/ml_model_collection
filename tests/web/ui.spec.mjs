@@ -251,3 +251,22 @@ test("pipelines: face blur and labelled 3D point cloud", async ({ page }) => {
   expect(buf.length - end).toBe(16 * points);
   expect(errors).toEqual([]);
 });
+
+test("pipelines: people counting on the sample video", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=recipe_people_count");
+  await page.click("#start"); // loads D-FINE-N, runs on the sample clip
+  await waitForApp(page, () => window.mlmcLast?.kind === "tracks" && window.mlmcLast.counts.seen > 2, 150_000);
+  const r = await page.evaluate(() => ({ stages: window.mlmcLast.stages.map((s) => s.name), line: window.mlmcLast.line }));
+  expect(r.stages).toEqual(["D-FINE-N", "ByteTrack"]);
+  expect(r.line).toEqual({ axis: "x", pos: 0.5 });
+  await expect(page.locator("#results .stages .badge.permissive")).toContainText("Apache-2.0");
+  // a horizontal line, moved by a tap; counts start again
+  await page.click("#results .sam-mode button[data-axis='y']");
+  await waitForApp(page, () => window.mlmcLast?.line.axis === "y");
+  await tapFrame(page, 640, 540, 1280, 720);
+  await waitForApp(page, () => Math.abs(window.mlmcLast?.line.pos - 0.75) < 0.02);
+  await page.click("#results .count-reset");
+  await waitForApp(page, () => window.mlmcLast?.counts.fwd === 0 && window.mlmcLast.counts.back === 0);
+  expect(errors).toEqual([]);
+});

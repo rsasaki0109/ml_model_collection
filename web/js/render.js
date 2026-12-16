@@ -83,6 +83,50 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
     drawResult(ctx, frame, res.semantic, W, H, labels, opts);
     return;
   }
+  if (res.kind === "tracks") {
+    // pipeline: people tracks (colour per id) with their trails, and the counting line
+    const idColor = (id) => `hsl(${(id * 137.508) % 360} 85% 60%)`;
+    for (const [id, pts] of res.trails) {
+      ctx.strokeStyle = idColor(id);
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+    const hit = new Set(res.crossed.map((c) => c.id));
+    for (const t of res.items) {
+      const [x1, y1, x2, y2] = t.box, c = idColor(t.id);
+      ctx.lineWidth = hit.has(t.id) ? lw * 3 : lw;
+      ctx.strokeStyle = c;
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      label(ctx, `#${t.id}`, x1, y1, c, fs);
+    }
+    const { axis, pos } = res.line, L = axis === "x" ? pos * W : pos * H;
+    ctx.save();
+    ctx.setLineDash([lw * 5, lw * 3]);
+    ctx.lineWidth = lw * 1.5;
+    ctx.strokeStyle = "rgba(255,255,255,.95)";
+    ctx.shadowColor = "rgba(0,0,0,.8)";
+    ctx.shadowBlur = lw * 2;
+    ctx.beginPath();
+    if (axis === "x") { ctx.moveTo(L, 0); ctx.lineTo(L, H); } else { ctx.moveTo(0, L); ctx.lineTo(W, L); }
+    ctx.stroke();
+    ctx.restore();
+    // counts at the line: fwd = left -> right (or top -> bottom)
+    const big = fs * 1.6, text = axis === "x" ? [`← ${res.counts.back}`, `${res.counts.fwd} →`] : [`↑ ${res.counts.back}`, `${res.counts.fwd} ↓`];
+    ctx.font = `800 ${big}px system-ui, sans-serif`;
+    const pad = big * 0.4, bw = Math.max(...text.map((x) => ctx.measureText(x).width)) + 2 * pad, bh = big * 1.4;
+    const boxes = axis === "x"
+      ? [[L - bw - pad, pad], [L + pad, pad]]
+      : [[W - bw - pad, L - bh - pad], [W - bw - pad, L + pad]];
+    boxes.forEach(([bx, by], i) => {
+      ctx.fillStyle = "rgba(10,13,20,.75)";
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(text[i], bx + pad, by + bh - big * 0.38);
+    });
+    return;
+  }
   if (res.kind === "anonymized") {
     // pipeline: a mosaic over each face (box grown by 20 %), about ``block`` cells across
     for (const f of res.items) {

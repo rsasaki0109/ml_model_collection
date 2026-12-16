@@ -113,10 +113,12 @@ license in the chain, and which model it comes from.
 | Recipe | Stages | License of the chain |
 |---|---|---|
 | Face blur | YuNet-n faces → mosaic over each face (box + 20 %). Works on video and the camera; the snapshot ⤓ saves the anonymized frame | 🟢 BSD-3-Clause |
+| People counting | D-FINE-N people (boxes down to score 0.1) → ByteTrack ([`js/tracker.js`](js/tracker.js), a port of `tools/mlmc/tracking.py` with `tracking/bytetrack`'s parameters) → line counter: a person counts when their foot point crosses the line, each way, with a 1 % margin against jitter. Tap to move the line; vertical or horizontal | 🟢 Apache-2.0 |
 | Labelled 3D point cloud | MoGe-2-S metric point map + SegFormer-B0 classes sampled at every point. 3D view in class or photo colours; tap reads class and metres; PLY with a `label` per point (class names as `comment label <id> <name>` lines in the header) | 🔴 NVIDIA non-commercial, from SegFormer-B0 |
 
 Recipes are defined in [`js/recipes.js`](js/recipes.js) (`RECIPES`: stages, runner, settings).
 Each stage is a catalog model run by its own runner, so its pre/post-processing is the same one the parity tests check.
+The JS tracker is checked against the Python one in Node ([`tests/web/tracker.spec.mjs`](../tests/web/tracker.spec.mjs)): the same recorded D-FINE-N detections on the demo clip give the same track ids and boxes at every step.
 
 ## How faithful is it?
 
@@ -213,6 +215,7 @@ web/
     ├── ocr.js           PP-OCR port: DB boxes (contours, min-area rect, unclip), crops, CTC decoding
     ├── sam.js           SAM 2 / EdgeTAM: encode once, decode each tap's point prompts
     ├── recipes.js       pipeline recipes: chains of catalog models, per-stage times, the license of the chain
+    ├── tracker.js       ByteTrack (port of tools/mlmc/tracking.py) and the line counter; no DOM, also runs in Node
     ├── view3d.js        3D point-cloud view of MoGe-2's point map (WebGL2, no library) and the PLY export
 ├── licenses/            license texts that travel with redistributed weights (generated)
     ├── render.js        drawing (boxes, faces, skeletons incl. whole body, depth, alpha, text lines, masks and prompts, class maps, super-resolution split view)
