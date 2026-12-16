@@ -7,6 +7,7 @@ import { createRunner } from "./runners.js";
 import { initBench } from "./bench.js";
 import { classAt, depthAt, drawResult } from "./render.js";
 import { open3d, plyBlob } from "./view3d.js";
+import { createRecipe, recipeEntries } from "./recipes.js";
 import { labelColor, quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
@@ -21,7 +22,7 @@ const SAMPLE_VIDEO = "../assets/demo.mp4";
 const RUNTIME_FILES = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"];
 const REPO = "https://github.com/rsasaki0109/ml_model_collection/tree/main/";
 const TASKS = [
-  ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
+  ["pipeline", "🧪"], ["object_detection", "🚗"], ["face_detection", "🙂"], ["pose_estimation", "🕺"],
   ["image_classification", "🏷️"], ["depth_estimation", "🌊"], ["background_removal", "✂️"], ["ocr", "🔤"],
   ["segmentation", "👆"], ["semantic_segmentation", "🧩"], ["super_resolution", "🔍"], ["wholebody_pose", "🤸"],
 ];
@@ -64,6 +65,7 @@ const state = {
   sizes: {},                       // model name -> bytes | null
   backend: localStorage.getItem("mlmc-backend") || "wasm",
   samLabel: 1,
+  d3Color: "class",                // pipeline 3D view: colour points by "photo" or "class"
   srView: { split: 0.5, zoom: 1, cx: 0.5, cy: 0.5 }, // super-resolution comparison view                     // promptable segmentation: label of the next tap (1 include, 0 exclude)
 };
 
@@ -96,6 +98,7 @@ function showLoading(title, got = null, total = null) {
 
 async function sourceOf(m) {
   if (state.sources[m.name]) return state.sources[m.name];
+  if (m.recipe) return { kind: "recipe" };
   let s = { kind: "file" };
   if (m.url) s = { kind: "url", url: m.url };
   else if (m.site_path && (await isCached(m.site_path) || await exists(m.site_path))) s = { kind: "site", url: m.site_path };
@@ -107,16 +110,19 @@ async function sourceOf(m) {
 /** Models a model loads too (DWPose: its person detector), as catalog entries. */
 const requiredModels = (m) => (m.requires || []).map(byName).filter(Boolean);
 
+/** ``m`` and the models it requires (a recipe has no file of its own). */
+const filesOf = (m) => (m.recipe ? requiredModels(m) : [m, ...requiredModels(m)]);
+
 /** True if every file of ``m`` and of the models it requires is cached. */
 async function cachedAll(m) {
-  for (const x of [m, ...requiredModels(m)]) if (!(await modelCached(x, (await sourceOf(x)).url))) return false;
+  for (const x of filesOf(m)) if (!(await modelCached(x, (await sourceOf(x)).url))) return false;
   return true;
 }
 
 /** Download size of ``m`` and of the models it requires (null if unknown). */
 async function sizeAll(m) {
   let n = 0;
-  for (const x of [m, ...requiredModels(m)]) {
+  for (const x of filesOf(m)) {
     const b = await modelSize(x, (await sourceOf(x)).url);
     if (b == null) return n || null;
     n += b;
@@ -136,6 +142,7 @@ async function modelBytes(name, onProgress = null) {
 function sourceLabel(s) {
   if (s.kind === "url") return `⬇ ${t("src.url", { host: new URL(s.url).hostname })}`;
   if (s.kind === "site") return `📦 ${t("src.site")}`;
+  if (s.kind === "recipe") return `🧪 ${t("src.recipe")}`;
   return `📂 ${t("src.file")}`;
 }
 
@@ -318,7 +325,7 @@ async function createSession(bytes, ext) {
 function releaseSlot(i) {
   const s = state.slots[i];
   s.runner?.release?.();
-  s.runner?.session.release?.();
+  s.runner?.session?.release?.();
   state.slots[i] = newSlot();
 }
 
@@ -330,7 +337,7 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     releaseSlot(slot);
     let bytes = fileBytes;
     const tag = state.compare ? `${SLOT_NAMES[slot]} · ${m.display_name}` : m.display_name;
-    if (!bytes) {
+    if (!bytes && !m.recipe) {
       const s = await sourceOf(m);
       const titles = { downloading: "load.downloading", cached: "load.cached", verifying: "load.verifying", retrying: "load.retrying" };
       showLoading(`${t("load.downloading")} — ${tag}`, 0, state.sizes[m.name]);
@@ -343,9 +350,17 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     const files = m.extra_files ? await fetchExtras(m, {
       onProgress: (name, got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total),
     }) : {};
-    showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
-    const { session, used } = await createSession(bytes, fileBytes ? undefined : externalData(files, m.file));
-    const runner = createRunner(state.ort, session, m, { labels: state.catalog.labels, classnames: state.classnames });
+    const ctx = { labels: state.catalog.labels, classnames: state.classnames };
+    let runner, used;
+    if (m.recipe) { // a chain of catalog models: each stage is loaded by runner.init below
+      await loadOrt();
+      runner = createRecipe(m, ctx);
+    } else {
+      showLoading(`${t("load.session")} — ${tag}`, bytes.byteLength, bytes.byteLength);
+      const s = await createSession(bytes, fileBytes ? undefined : externalData(files, m.file));
+      used = s.used;
+      runner = createRunner(state.ort, s.session, m, ctx);
+    }
     if (runner.init) {
       await runner.init({
         files,
@@ -353,7 +368,9 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
         // another catalog model this one runs first (DWPose: D-FINE-N person boxes)
         loadModel: async (name, settings = {}) => {
           const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
-          const { session: ss } = await createSession(b);
+          showLoading(`${t("load.session")} — ${tag} (${name})`, b.byteLength, b.byteLength);
+          const { session: ss, used: u } = await createSession(b);
+          used ??= u;
           return createRunner(state.ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
         },
       });
@@ -409,7 +426,8 @@ function setupTuning() {
     ui.thrList.append(row);
   }
   const models = loadedSlots().map((i) => state.slots[i].model);
-  ui.blendWrap.hidden = !models.some((m) => ["depth_estimation", "background_removal"].includes(m.task));
+  ui.blendWrap.hidden = !models.some((m) => ["depth_estimation", "background_removal", "semantic_segmentation"].includes(m.task)
+    || m.runner === "labeled_3d");
 }
 
 // --- inputs -----------------------------------------------------------------------
@@ -599,7 +617,7 @@ async function step(el, W, H) {
     const s = state.slots[0];
     ui.hudModel.textContent = `${s.model.display_name} · ${s.used}`;
   }
-  if (state.view3d && state.slots[0].out?.result.points) state.view3d.update(state.slots[0].out.result);
+  if (state.view3d && state.slots[0].out?.result.points) state.view3d.update(view3dRes(state.slots[0].out.result));
   ui.hudPerf.hidden = false;
   ui.hudPerf.textContent = state.compare
     ? [state.slots[0].used, fps].filter(Boolean).join(" · ")
@@ -607,7 +625,42 @@ async function step(el, W, H) {
   showResults();
 }
 
-function resultNodes(res) {
+/** Colour chips of the largest classes of a semantic result. */
+function legend(stats) {
+  return stats.slice(0, 12).map((st) => {
+    const s = document.createElement("span");
+    s.className = "tag swatch";
+    s.style.setProperty("--c", labelColor(st.name));
+    s.textContent = `${st.name} ${st.frac < 0.001 ? "<0.1" : (100 * st.frac).toFixed(st.frac < 0.01 ? 1 : 0)}%`;
+    return s;
+  });
+}
+
+/** Pipeline: each stage with its time, the total, and the license of the whole chain. */
+function stageRow(stages, m) {
+  const row = document.createElement("div");
+  row.className = "stages";
+  stages.forEach((st, i) => {
+    if (i) row.append(Object.assign(document.createElement("span"), { className: "arrow", textContent: "→" }));
+    const c = document.createElement("span");
+    c.className = "tag stage";
+    c.innerHTML = "<span></span> <b class=\"mono\"></b>";
+    c.firstChild.textContent = st.name;
+    c.lastChild.textContent = `${st.ms.toFixed(0)} ms`;
+    row.append(c);
+  });
+  const total = stages.reduce((a, st) => a + st.ms, 0);
+  row.append(Object.assign(document.createElement("span"), { className: "tag mono", textContent: `Σ ${total.toFixed(0)} ms` }));
+  if (m?.recipe) {
+    const lic = document.createElement("span");
+    lic.className = `badge ${m.license.weights_category}`;
+    lic.textContent = t("recipe.license", { lic: m.license.from.license.weights ?? "unknown", from: m.license.from.display_name });
+    row.append(lic);
+  }
+  return row;
+}
+
+function resultNodes(res, model = null) {
   const nodes = [];
   const tag = (text) => {
     const s = document.createElement("span");
@@ -615,7 +668,9 @@ function resultNodes(res) {
     s.textContent = text;
     nodes.push(s);
   };
+  if (res.stages) nodes.push(stageRow(res.stages, model));
   switch (res.kind) {
+    case "anonymized": tag(t("res.blurred", { n: res.items.length })); break;
     case "classes":
       for (const c of res.items) {
         const row = document.createElement("div");
@@ -636,6 +691,7 @@ function resultNodes(res) {
     case "poses": tag(t("res.persons", { n: res.items.length })); break;
     case "depth": {
       tag(res.metric ? t("res.metricDepth", { m: quantile(res.values.filter(Number.isFinite), 0.5).toFixed(2) }) : t("res.relDepth"));
+      if (res.semantic) nodes.push(...legend(res.semantic.stats));
       if (!res.points || state.compare) break;
       const bar = document.createElement("div");
       bar.className = "sam-bar";
@@ -643,13 +699,28 @@ function resultNodes(res) {
       open.className = "primary view3d-toggle";
       open.textContent = t(state.view3d ? "d3.close" : "d3.open");
       open.onclick = () => toggle3d(res);
+      bar.append(open);
+      if (res.classRgb) { // pipeline: colour the points by photo or by class
+        const mode = document.createElement("div");
+        mode.className = "sam-mode";
+        for (const c of ["photo", "class"]) {
+          const b = document.createElement("button");
+          b.textContent = t(`d3.color.${c}`);
+          b.dataset.color = c;
+          b.classList.toggle("active", state.d3Color === c);
+          b.onclick = () => { state.d3Color = c; state.view3d?.update(view3dRes(res)); showResults(); };
+          mode.append(b);
+        }
+        bar.append(mode);
+      }
       const ply = document.createElement("button");
+      ply.className = "save-ply";
       ply.textContent = t("d3.ply");
       ply.onclick = () => download(plyBlob(res), `mlmc-pointcloud-${Date.now()}.ply`);
-      bar.append(open, ply);
+      bar.append(ply);
       const tip = document.createElement("p");
       tip.className = "sam-tip muted";
-      tip.textContent = t("d3.tip");
+      tip.textContent = t(res.classRgb ? "d3.tipLabeled" : "d3.tip");
       nodes.push(bar, tip);
       break;
     }
@@ -710,13 +781,7 @@ function resultNodes(res) {
       break;
     }
     case "semantic": {
-      for (const st of res.stats.slice(0, 12)) {
-        const s = document.createElement("span");
-        s.className = "tag swatch";
-        s.style.setProperty("--c", labelColor(st.name));
-        s.textContent = `${st.name} ${st.frac < 0.001 ? "<0.1" : (100 * st.frac).toFixed(st.frac < 0.01 ? 1 : 0)}%`;
-        nodes.push(s);
-      }
+      nodes.push(...legend(res.stats));
       const tip = document.createElement("p");
       tip.className = "sam-tip muted";
       tip.textContent = t("seg.tip");
@@ -771,7 +836,7 @@ function showResults() {
   for (const i of activeSlots()) {
     const s = state.slots[i];
     if (!s.out) continue;
-    if (!state.compare) { ui.results.append(...resultNodes(s.out.result)); continue; }
+    if (!state.compare) { ui.results.append(...resultNodes(s.out.result, s.model)); continue; }
     const col = document.createElement("div");
     col.className = "res-col";
     col.style.setProperty("--slot", SLOT_COLORS[i]);
@@ -780,7 +845,7 @@ function showResults() {
     h.textContent = `${SLOT_NAMES[i]} · ${s.model.display_name} — ${s.out.ms.infer.toFixed(0)} ms`;
     const body = document.createElement("div");
     body.className = "res-body";
-    body.append(...resultNodes(s.out.result));
+    body.append(...resultNodes(s.out.result, s.model));
     col.append(h, body);
     ui.results.append(col);
   }
@@ -856,7 +921,7 @@ function toggle3d(res) {
   if (state.view3d) { state.view3d.close(); return; }
   if (state.source && state.source !== "image") setPaused(true);
   try {
-    state.view3d = open3d(ui.viewer, res, {
+    state.view3d = open3d(ui.viewer, view3dRes(res), {
       hint: t(matchMedia("(pointer: coarse)").matches ? "d3.hintTouch" : "d3.hint"),
       onClose: () => { state.view3d = null; window.mlmc3d = null; showResults(); },
     });
@@ -870,6 +935,9 @@ function toggle3d(res) {
 }
 
 function close3d() { state.view3d?.close(); }
+
+/** The result as the 3D view shows it: point colours from the photo, or from the class (pipeline). */
+const view3dRes = (res) => (res.classRgb && state.d3Color === "class" ? { ...res, rgb: res.classRgb } : res);
 
 function saveImage(img, what) {
   const c = document.createElement("canvas");
@@ -997,7 +1065,7 @@ async function prepareOffline() {
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
       "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
-      SAMPLE_VIDEO];
+      "js/view3d.js", "js/recipes.js", SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
   } catch (e) {
@@ -1116,9 +1184,9 @@ function bind() {
       return;
     }
     const name = classAt(out.result, h.x, h.y, state.last.W, state.last.H);
-    if (name) { toast(name, { ms: 1500 }); return; }
     const d = depthAt(out.result, h.x, h.y, state.last.W, state.last.H);
-    if (d != null) toast(t("res.depthAt", { d: d.toFixed(2) }), { ms: 2000 });
+    const text = [name, d != null && t("res.depthAt", { d: d.toFixed(2) })].filter(Boolean).join(" · ");
+    if (text) toast(text, { ms: 2000 });
   };
   window.addEventListener("hashchange", () => {
     if (location.hash === "#bench") { bench?.open(); return; }
@@ -1140,6 +1208,7 @@ async function main() {
       fetch("data/imagenet_classnames.txt").then((r) => r.text()),
     ]);
     state.catalog = cat;
+    cat.models.push(...recipeEntries(cat, t)); // pipelines: chains of the models above
     state.classnames = names.split("\n");
   } catch (e) {
     toast(`catalog.json: ${e.message}. Serve the repository over http (python -m http.server).`, { error: true, ms: 0 });

@@ -21,7 +21,7 @@ function label(ctx, text, x, y, color, fs) {
 }
 
 /** "hsl(h s% l%)" (imgproc labelColor) -> [r, g, b]. */
-function hslRgb(css) {
+export function hslRgb(css) {
   const [h, sat, l] = css.match(/[\d.]+/g).map(Number);
   const S = sat / 100, L = l / 100, a = S * Math.min(L, 1 - L);
   const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (L - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
@@ -79,6 +79,29 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
   const lw = lineWidth(W, H), fs = Math.max(12, Math.round(Math.max(W, H) / 55));
   ctx.lineWidth = lw;
   ctx.lineJoin = "round";
+  if (res.kind === "depth" && res.semantic) { // pipeline: point map + classes, shown as the class map
+    drawResult(ctx, frame, res.semantic, W, H, labels, opts);
+    return;
+  }
+  if (res.kind === "anonymized") {
+    // pipeline: a mosaic over each face (box grown by 20 %), about ``block`` cells across
+    for (const f of res.items) {
+      const [x1, y1, x2, y2] = f.box, gw = (x2 - x1) * 0.2, gh = (y2 - y1) * 0.2;
+      const X = Math.max(0, Math.floor(x1 - gw)), Y = Math.max(0, Math.floor(y1 - gh));
+      const w = Math.min(W, Math.ceil(x2 + gw)) - X, h = Math.min(H, Math.ceil(y2 + gh)) - Y;
+      if (w < 2 || h < 2) continue;
+      // cells at least ~1/240 of the frame, so small faces far away are covered too
+      const cell = Math.max(w / (res.block || 7), Math.max(W, H) / 240, 3);
+      const tw = Math.max(1, Math.round(w / cell)), th = Math.max(1, Math.round(h / cell));
+      const c = makeCanvas(tw, th), g = c.getContext("2d");
+      g.imageSmoothingEnabled = true;
+      g.drawImage(frame, X, Y, w, h, 0, 0, tw, th);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(c, 0, 0, tw, th, X, Y, w, h);
+      ctx.imageSmoothingEnabled = true;
+    }
+    return;
+  }
   if (res.kind === "boxes") {
     for (const d of res.items) {
       const [x1, y1, x2, y2] = d.box, c = labelColor(d.label);
@@ -301,6 +324,7 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
 
 /** Class name at frame pixel (x, y) of a semantic result, or null. */
 export function classAt(res, x, y, W, H) {
+  if (res?.semantic) return classAt(res.semantic, x, y, W, H);
   if (res?.kind !== "semantic") return null;
   const i = Math.min(res.h - 1, Math.floor(y * res.h / H)) * res.w + Math.min(res.w - 1, Math.floor(x * res.w / W));
   return res.names[res.classes[i]].trim();
