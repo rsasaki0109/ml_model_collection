@@ -110,9 +110,10 @@ export function initBench(ctx) {
 
   async function renderModels() {
     const prev = new Set(JSON.parse(localStorage.getItem(`${STORE}-models`) || "null") ?? []);
-    const sources = await Promise.all(ctx.catalog.models.map((m) => ctx.sourceOf(m)));
+    const models = ctx.catalog.models.filter((m) => !m.recipe); // single models only
+    const sources = await Promise.all(models.map((m) => ctx.sourceOf(m)));
     ui.models.innerHTML = ""; // build all rows at once, after the (async) source checks
-    for (const [j, m] of ctx.catalog.models.entries()) {
+    for (const [j, m] of models.entries()) {
       const s = sources[j];
       const row = document.createElement("label");
       row.className = "bench-model";

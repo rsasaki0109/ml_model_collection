@@ -223,19 +223,25 @@ export function open3d(host, res, { hint = "", onClose = () => {} } = {}) {
   return api;
 }
 
-/** Binary PLY (x y z in metres, camera frame: x right, y down, z forward; 8-bit colour) of the valid points. */
+/** Binary PLY (x y z in metres, camera frame: x right, y down, z forward; 8-bit colour[, class label]) of the valid points. */
 export function plyBlob(res) {
   const n = res.w * res.h, idx = [];
   for (let i = 0; i < n; i++) if (Number.isFinite(res.values[i])) idx.push(i);
+  // pipeline results carry a class per point (SegFormer, ADE20K): an extra uchar "label" and its names
+  const lab = res.labels && res.semantic, stride = lab ? 16 : 15;
+  const names = lab ? res.semantic.stats.map((st) => `comment label ${st.id} ${st.name}\n`).join("") : "";
   const header = "ply\nformat binary_little_endian 1.0\n"
     + "comment MoGe-2 point map, ml_model_collection web demo (metres; x right, y down, z forward)\n"
+    + names
     + `element vertex ${idx.length}\nproperty float x\nproperty float y\nproperty float z\n`
-    + "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
-  const body = new DataView(new ArrayBuffer(idx.length * 15));
+    + "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+    + (lab ? "property uchar label\n" : "") + "end_header\n";
+  const body = new DataView(new ArrayBuffer(idx.length * stride));
   idx.forEach((i, j) => {
-    const o = j * 15;
+    const o = j * stride;
     for (let c = 0; c < 3; c++) body.setFloat32(o + 4 * c, res.points[3 * i + c], true);
     for (let c = 0; c < 3; c++) body.setUint8(o + 12 + c, res.rgb[3 * i + c]);
+    if (lab) body.setUint8(o + 15, res.labels[i]);
   });
   return new Blob([header, body.buffer], { type: "application/octet-stream" });
 }

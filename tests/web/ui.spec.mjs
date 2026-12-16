@@ -206,3 +206,48 @@ test("depth in 3D: point cloud view and PLY", async ({ page }) => {
   await expect(page.locator(".view3d")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("pipelines: face blur and labelled 3D point cloud", async ({ page }) => {
+  const errors = watchErrors(page);
+  const run = async (name, kind) => {
+    await openApp(page, `?r=${name}#model=${name}`);
+    await page.setInputFiles("#media-file", FIXTURE);
+    await page.click(".model-card.active");
+    await waitForApp(page, (k) => window.mlmcLast?.kind === k, 240_000, kind);
+  };
+  // face blur: YuNet faces, one stage, the chain's license is YuNet's
+  await run("recipe_face_blur", "anonymized");
+  await expect(page.locator("#tasks button.active")).toContainText(/Pipelines|パイプライン/);
+  const fb = await page.evaluate(() => ({ n: window.mlmcLast.items.length, stages: window.mlmcLast.stages.map((s) => s.name) }));
+  expect(fb.n).toBeGreaterThan(0);
+  expect(fb.stages).toEqual(["YuNet-n"]);
+  await expect(page.locator("#results .stages .badge.permissive")).toContainText("BSD-3-Clause");
+  // labelled 3D: MoGe-2 + SegFormer; non-commercial as a whole because of SegFormer
+  await run("recipe_labeled_3d", "depth");
+  const l3 = await page.evaluate(() => {
+    const r = window.mlmcLast;
+    return { stages: r.stages.map((s) => s.name), n: r.labels.length, wh: r.w * r.h, sem: r.semantic.stats[0].name };
+  });
+  expect(l3.stages.slice(0, 2)).toEqual(["MoGe-2-S", "SegFormer-B0 (ADE20K)"]);
+  expect(l3.n).toBe(l3.wh);
+  expect(l3.sem).toBe("sidewalk");
+  await expect(page.locator("#results .stages .badge.restricted")).toBeVisible();
+  await expect(page.locator(".model-card.active a[href$='segformer_b0_ade.txt']")).toBeVisible();
+  // tap: class and metres together
+  await tapFrame(page, 640, 650, 1280, 720);
+  await expect(page.locator("#toast")).toContainText(/sidewalk · .* m/);
+  // 3D in class colours, then photo colours; PLY with a label per point
+  await page.click("#results .view3d-toggle");
+  await waitForApp(page, () => window.mlmc3d);
+  await page.click("#results .sam-mode button[data-color='photo']");
+  await expect(page.locator("#results .sam-mode button[data-color='photo']")).toHaveClass(/active/);
+  const points = await page.evaluate(() => window.mlmc3d.stats().points);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#results .save-ply")]);
+  const buf = fs.readFileSync(await download.path());
+  const end = buf.indexOf("end_header\n") + 11;
+  const head = buf.subarray(0, end).toString();
+  expect(head).toContain("property uchar label");
+  expect(head).toMatch(/comment label \d+ sidewalk/);
+  expect(buf.length - end).toBe(16 * points);
+  expect(errors).toEqual([]);
+});
