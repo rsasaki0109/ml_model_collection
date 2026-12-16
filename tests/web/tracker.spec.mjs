@@ -1,24 +1,25 @@
-// The JS tracker (web/js/tracker.js) against the Python one (tools/mlmc/tracking.py),
-// in Node: the same recorded D-FINE-N person detections (golden/bytetrack.json, written by
+// The JS trackers (web/js/tracker.js) against the Python ones (tools/mlmc/tracking.py),
+// in Node: the same recorded D-FINE-N person detections (golden/<tracker>.json, written by
 // make_golden.py) must give the same track ids and boxes at every step.
 import fs from "node:fs";
 import { test, expect } from "@playwright/test";
-import { ByteTracker, LineCounter, linearSumAssignment } from "../../web/js/tracker.js";
+import { LineCounter, createTracker, linearSumAssignment } from "../../web/js/tracker.js";
 
-const golden = JSON.parse(fs.readFileSync(new URL("./golden/bytetrack.json", import.meta.url)));
-
-test("ByteTrack: same ids and boxes as the Python tracker", () => {
-  const tracker = new ByteTracker(golden.params);
-  let ids = 0;
-  golden.steps.forEach((step, k) => {
-    const out = tracker.update(step.dets.map((d) => ({ ...d, label: "person" })))
-      .filter((t) => (t.box[2] - t.box[0]) / Math.max(t.box[3] - t.box[1], 1e-6) <= golden.aspect_ratio_max);
-    expect(out.map((t) => t.id), `step ${k}`).toEqual(step.tracks.map((t) => t.id));
-    out.forEach((t, i) => t.box.forEach((v, c) => expect(Math.abs(v - step.tracks[i].box[c])).toBeLessThan(1e-3)));
-    ids = Math.max(ids, ...out.map((t) => t.id));
+for (const name of ["bytetrack", "ocsort"]) {
+  test(`${name}: same ids and boxes as the Python tracker`, () => {
+    const golden = JSON.parse(fs.readFileSync(new URL(`./golden/${name}.json`, import.meta.url)));
+    const tracker = createTracker(name, golden.params);
+    let ids = 0;
+    golden.steps.forEach((step, k) => {
+      const out = tracker.update(step.dets.map((d) => ({ ...d, label: "person" })))
+        .filter((t) => (t.box[2] - t.box[0]) / Math.max(t.box[3] - t.box[1], 1e-6) <= golden.aspect_ratio_max);
+      expect(out.map((t) => t.id), `step ${k}`).toEqual(step.tracks.map((t) => t.id));
+      out.forEach((t, i) => t.box.forEach((v, c) => expect(Math.abs(v - step.tracks[i].box[c])).toBeLessThan(1e-3)));
+      ids = Math.max(ids, ...out.map((t) => t.id));
+    });
+    expect(ids).toBeGreaterThan(3); // the clip has several people
   });
-  expect(ids).toBeGreaterThan(3); // the clip has several people
-});
+}
 
 test("assignment matches brute force on random rectangular costs", () => {
   let seed = 7;

@@ -1,7 +1,7 @@
-// ByteTrack, a port of tools/mlmc/tracking.py ByteTracker (mode "xyah", no camera-motion
+// ByteTrack and OC-SORT. ByteTrack: a port of tools/mlmc/tracking.py ByteTracker (mode "xyah", no camera-motion
 // compensation): two-stage IoU association that also uses low-score detections, with a
 // constant-velocity Kalman filter on (centre x, centre y, aspect ratio, height).
-// Checked against the Python tracker on recorded detections (tests/web/golden/bytetrack.json).
+// Both are checked against the Python trackers on recorded detections (tests/web/golden/<tracker>.json).
 //
 // No DOM: plain arrays in, plain objects out, so it also runs in Node for the tests.
 
@@ -248,6 +248,182 @@ export class ByteTracker {
     this.tracked = this.tracked.filter((_, k) => !dropT.has(k));
     this.lost = this.lost.filter((_, k) => !dropL.has(k));
   }
+}
+
+// --- OC-SORT ------------------------------------------------------------------------------------
+// Port of tools/mlmc/tracking.py OCSortTracker: SORT Kalman filter on (x, y, s = area, r = aspect)
+// with observation-centric re-update (OCR), momentum (direction consistency) and recovery.
+
+const xysr = (b) => { const w = b[2] - b[0], h = b[3] - b[1]; return [b[0] + w / 2, b[1] + h / 2, w * h, w / Math.max(h, 1e-6)]; };
+const boxFromXysr = (x) => {
+  const w = Math.sqrt(Math.max(x[2] * x[3], 0)), h = x[2] / Math.max(w, 1e-6);
+  return [x[0] - w / 2, x[1] - h / 2, x[0] + w / 2, x[1] + h / 2];
+};
+const OC_F = (() => { const f = diag(new Array(7).fill(1)); f[0][4] = f[1][5] = f[2][6] = 1; return f; })();
+const OC_FT = T(OC_F);
+const OC_H = Array.from({ length: 4 }, (_, i) => Array.from({ length: 7 }, (__, j) => (i === j ? 1 : 0)));
+const OC_HT = T(OC_H);
+const OC_R = diag([1, 1, 10, 10]);
+const OC_Q = diag([1, 1, 1, 1, 0.01, 0.01, 0.0001]);
+const add = (A, B) => A.map((row, i) => row.map((x, j) => x + B[i][j]));
+
+class OCTrack {
+  constructor(tracker, box, score, label) {
+    this.x = [...xysr(box), 0, 0, 0];
+    this.P = diag([10, 10, 10, 10, 10000, 10000, 10000]);
+    this.id = tracker.nextId++;
+    this.score = score;
+    this.label = label;
+    this.delta_t = tracker.delta_t;
+    this.age = this.hits = this.hit_streak = this.time_since_update = 0;
+    this.observations = new Map(); // age -> observed box
+    this.last_obs = null;
+    this.velocity = [0, 0];
+    this.frozen = null; // {x, P} at the first miss
+  }
+
+  propagate() {
+    this.x = mv(OC_F, this.x);
+    this.P = add(mm(mm(OC_F, this.P), OC_FT), OC_Q);
+  }
+
+  predict() {
+    if (this.x[6] + this.x[2] <= 0) this.x[6] = 0;
+    this.propagate();
+    this.age++;
+    if (this.time_since_update > 0) this.hit_streak = 0;
+    this.time_since_update++;
+    return boxFromXysr(this.x);
+  }
+
+  kfUpdate(z) {
+    const HP = mm(OC_H, this.P);
+    const S = add(mm(HP, OC_HT), OC_R);
+    const K = T(solve(S, HP)); // 7 x 4
+    const y = z.map((v, i) => v - this.x[i]);
+    this.x = this.x.map((v, i) => v + K[i].reduce((a, k, j) => a + k * y[j], 0));
+    const KH = mm(K, OC_H);
+    this.P = mm(KH.map((row, i) => row.map((v, j) => (i === j ? 1 : 0) - v)), this.P);
+  }
+
+  /** Observation delta_t steps back (else the closest one in that window, else the latest). */
+  prevObs() {
+    for (let dt = this.delta_t; dt > 0; dt--) if (this.observations.has(this.age - dt)) return this.observations.get(this.age - dt);
+    return this.last_obs;
+  }
+
+  update(box, score) {
+    const prev = this.prevObs();
+    if (prev) {
+      const v = [(box[0] + box[2]) / 2 - (prev[0] + prev[2]) / 2, (box[1] + box[3]) / 2 - (prev[1] + prev[3]) / 2];
+      const n = Math.hypot(v[0], v[1]) + 1e-6;
+      this.velocity = [v[0] / n, v[1] / n];
+    }
+    if (this.frozen && this.last_obs) {
+      // observation-centric re-update along a straight line from the last observation
+      this.x = this.frozen.x;
+      this.P = this.frozen.P;
+      const gap = this.time_since_update;
+      for (let i = 0; i < gap; i++) {
+        this.kfUpdate(xysr(this.last_obs.map((v, c) => v + (box[c] - v) * (i + 1) / gap)));
+        if (i < gap - 1) this.propagate();
+      }
+    }
+    this.kfUpdate(xysr(box));
+    this.frozen = null;
+    this.last_obs = box;
+    this.observations.set(this.age, box);
+    this.time_since_update = 0;
+    this.hits++;
+    this.hit_streak++;
+    this.score = score;
+  }
+
+  miss() {
+    if (!this.frozen) this.frozen = { x: this.x.slice(), P: this.P.map((r) => r.slice()) };
+  }
+}
+
+export class OCSortTracker {
+  constructor({ det_thresh = 0.6, max_age = 30, min_hits = 3, iou_threshold = 0.3, delta_t = 3, inertia = 0.2, min_box_area = 10 } = {}) {
+    Object.assign(this, { det_thresh, max_age, min_hits, iou_threshold, delta_t, inertia, min_box_area });
+    this.reset();
+  }
+
+  reset() {
+    this.trackers = [];
+    this.frame = 0;
+    this.nextId = 1;
+  }
+
+  update(all) {
+    this.frame++;
+    const dets = all.filter((d) => d.score > this.det_thresh);
+    const db = dets.map((d) => d.box), ds = dets.map((d) => d.score);
+    let trks = this.trackers;
+    const pred = trks.map((t) => t.predict());
+    const ok = pred.map((b) => b.every(Number.isFinite));
+    trks = trks.filter((_, i) => ok[i]);
+    const preds = pred.filter((_, i) => ok[i]);
+    this.trackers = trks;
+
+    // first round: IoU + observation-centric momentum
+    const iou = iouMatrix(preds, db);
+    let matches = [], umT = [...trks.keys()], umD = [...dets.keys()];
+    if (trks.length && dets.length) {
+      const cost = trks.map((t, i) => {
+        const p = t.prevObs() ?? [0, 0, 0, 0];
+        const pc = [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2], vel = t.velocity;
+        const valid = Math.hypot(vel[0], vel[1]) > 0 ? 1 : 0;
+        return db.map((b, j) => {
+          let dx = (b[0] + b[2]) / 2 - pc[0], dy = (b[1] + b[3]) / 2 - pc[1];
+          const n = Math.hypot(dx, dy) + 1e-6;
+          dx /= n; dy /= n;
+          const cos = Math.min(Math.max(dx * vel[0] + dy * vel[1], -1), 1);
+          const diff = (Math.PI / 2 - Math.abs(Math.acos(cos))) / Math.PI;
+          return -(iou[i][j] + valid * diff * this.inertia * ds[j]);
+        });
+      });
+      matches = linearSumAssignment(cost).filter(([i, j]) => iou[i][j] >= this.iou_threshold);
+      const mt = new Set(matches.map((m) => m[0])), md = new Set(matches.map((m) => m[1]));
+      umT = umT.filter((i) => !mt.has(i));
+      umD = umD.filter((j) => !md.has(j));
+    }
+    for (const [i, j] of matches) trks[i].update(db[j], ds[j]);
+    // second round (observation-centric recovery): last observations vs. the leftovers
+    if (umT.length && umD.length) {
+      const last = umT.map((i) => trks[i].last_obs ?? [-1, -1, -1, -1]);
+      const iou2 = iouMatrix(last, umD.map((j) => db[j]));
+      const m2 = linearSumAssignment(iou2.map((row) => row.map((x) => -x))).filter(([a, b]) => -iou2[a][b] <= -this.iou_threshold);
+      const doneT = new Set(), doneD = new Set();
+      for (const [a, b] of m2) {
+        trks[umT[a]].update(db[umD[b]], ds[umD[b]]);
+        doneT.add(umT[a]);
+        doneD.add(umD[b]);
+      }
+      umT = umT.filter((i) => !doneT.has(i));
+      umD = umD.filter((j) => !doneD.has(j));
+    }
+    for (const i of umT) trks[i].miss();
+    for (const j of umD) this.trackers.push(new OCTrack(this, db[j], ds[j], dets[j].label));
+
+    const out = [];
+    for (const t of this.trackers) {
+      if (t.time_since_update < 1 && (t.hit_streak >= this.min_hits || this.frame <= this.min_hits)) {
+        const b = t.last_obs ?? boxFromXysr(t.x);
+        if ((b[2] - b[0]) * (b[3] - b[1]) > this.min_box_area) out.push({ id: t.id, box: b, score: t.score, label: t.label });
+      }
+    }
+    this.trackers = this.trackers.filter((t) => t.time_since_update <= this.max_age);
+    return out;
+  }
+}
+
+/** A tracker by tracking/<name>/model.yaml algorithm: "bytetrack" or "ocsort". */
+export function createTracker(name, params) {
+  if (name === "bytetrack") return new ByteTracker(params);
+  if (name === "ocsort") return new OCSortTracker(params);
+  throw new Error(`no JS tracker '${name}'`);
 }
 
 /**
