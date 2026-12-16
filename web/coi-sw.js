@@ -15,7 +15,7 @@ const RUNTIME = "mlmc-runtime-v1";
 const RUNTIME_PREFIX = "https://cdn.jsdelivr.net/npm/onnxruntime-web@";
 const SHELL_FILES = [
   "./", "index.html", "style.css", "manifest.webmanifest", "catalog.json", "data/imagenet_classnames.txt",
-  "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
+  "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js", "js/view3d.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png",
   "../assets/demo.mp4",
 ];

@@ -1,6 +1,7 @@
 // The demo's features, end to end (desktop and phone viewport): compare mode,
 // benchmark, language switch, offline use. Models are ones the browser fetches
 // directly (Hugging Face / GitHub raw), so no export is needed.
+import fs from "node:fs";
 import { test, expect } from "@playwright/test";
 import { FIXTURE, fixture, openApp, waitForApp, watchErrors } from "./helpers.mjs";
 
@@ -170,5 +171,38 @@ test("upscale, scene parsing and whole body", async ({ page }) => {
   const k = await page.evaluate(() => [window.mlmcLast.items.length, window.mlmcLast.items[0].keypoints.length]);
   expect(k[0]).toBeGreaterThan(3);
   expect(k[1]).toBe(133);
+  expect(errors).toEqual([]);
+});
+
+test("depth in 3D: point cloud view and PLY", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=moge2_vits");
+  await page.setInputFiles("#media-file", FIXTURE);
+  await page.click(".model-card.active");
+  await waitForApp(page, () => window.mlmcLast?.kind === "depth" && window.mlmcLast.points, 150_000);
+  await page.click("#results .view3d-toggle");
+  await waitForApp(page, () => window.mlmc3d);
+  const s = await page.evaluate(() => window.mlmc3d.stats());
+  expect(s.points).toBeGreaterThan(50_000);
+  expect(s.zMed).toBeGreaterThan(5); // a street scene, metres
+  expect(s.fovDeg).toBeGreaterThan(10);
+  expect(s.fovDeg).toBeLessThan(90);
+  // drag to orbit
+  const r = await page.locator(".view3d canvas").boundingBox();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width / 2 + 120, r.y + r.height / 2 + 40, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.mlmc3d.view.yaw)).toBeLessThan(0);
+  // PLY: header + 15 bytes per point
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#results .sam-bar button:not(.primary)")]);
+  expect(download.suggestedFilename()).toMatch(/^mlmc-pointcloud-\d+\.ply$/);
+  const buf = fs.readFileSync(await download.path());
+  const end = buf.indexOf("end_header\n") + 11;
+  expect(buf.subarray(0, end).toString()).toContain(`element vertex ${s.points}`);
+  expect(buf.length - end).toBe(15 * s.points);
+  // close: back to the 2D view
+  await page.click(".view3d-close");
+  await expect(page.locator(".view3d")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

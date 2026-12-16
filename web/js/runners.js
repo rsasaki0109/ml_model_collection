@@ -6,7 +6,7 @@
 //   boxes     {kind: "boxes", items: [{box: [x1, y1, x2, y2], score, label}]}
 //   faces     {kind: "faces", items: [{box, score, landmarks: [[x, y] x5]}]}
 //   poses     {kind: "poses", items: [{box, score, keypoints: [[x, y, conf] x17]}]}
-//   depth     {kind: "depth", values: Float32Array, w, h, metric: bool}
+//   depth     {kind: "depth", values: Float32Array, w, h, metric: bool[, points: xyz (m), rgb]}
 //   alpha     {kind: "alpha", values: Float32Array, w, h}
 //   text      {kind: "text", items: [{poly, text, score}]}            (ocr.js)
 //   mask      {kind: "mask", w, h, mask: Uint8Array, score, points}   (sam.js)
@@ -262,12 +262,13 @@ class HfDepth extends Runner {
 class MoGe2 extends Runner {
   preprocess(src, W, H) {
     const { w, h } = capSize(W, H, this.s.max_side);
-    const image = this.tensor(toCHW(resample(src, w, h)), [1, 3, h, w]);
+    const img = resample(src, w, h);
+    const image = this.tensor(toCHW(img), [1, 3, h, w]);
     const n = this.tensor(BigInt64Array.from([BigInt(this.s.num_tokens)]), [], "int64");
-    return { feeds: { image, num_tokens: n }, meta: { w, h } };
+    return { feeds: { image, num_tokens: n }, meta: { w, h, img } };
   }
 
-  postprocess(out, { w, h }) {
+  postprocess(out, { w, h, img }) {
     const names = this.session.outputNames;
     const pick = (key, i) => out[names.find((n) => n.includes(key)) ?? names[i]];
     const points = tensorFloat(pick("points", 0));
@@ -276,11 +277,17 @@ class MoGe2 extends Runner {
     const mask = Uint8Array.from(maskP, (v) => (v > 0.5 ? 1 : 0));
     const shift = recoverShift(points, mask, w, h);
     const values = new Float32Array(w * h);
+    // the point map in metres (camera frame: x right, y down, z forward) and its colours, for the 3D view
+    const cloud = new Float32Array(3 * w * h), rgb = new Uint8Array(3 * w * h);
     for (let i = 0; i < w * h; i++) {
       const d = (points[3 * i + 2] + shift) * scale;
       values[i] = mask[i] && d > 0 ? d : Infinity;
+      cloud[3 * i] = points[3 * i] * scale;
+      cloud[3 * i + 1] = points[3 * i + 1] * scale;
+      cloud[3 * i + 2] = d;
+      for (let c = 0; c < 3; c++) rgb[3 * i + c] = img.data[4 * i + c];
     }
-    return { kind: "depth", values, w, h, metric: true };
+    return { kind: "depth", values, w, h, metric: true, points: cloud, rgb };
   }
 }
 

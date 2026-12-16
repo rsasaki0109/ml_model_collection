@@ -391,7 +391,7 @@ Global image descriptors for retrieval / SLAM loop closure; the GIF insets the m
 
 ## The browser demo
 
-Run 24 of the models on **your own phone or PC** — object detection, face detection, pose and whole-body pose, classification, depth, background removal, text recognition (OCR, Japanese included), tap-to-cut-out segmentation (SAM 2), scene parsing and ×4 super-resolution — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded. Compare two models side by side on the same frame, or press **⏱ Benchmark** to measure how fast each model runs on your device and copy the table. Install it as an app and it works offline with the models you have already run.
+Run 24 of the models on **your own phone or PC** — object detection, face detection, pose and whole-body pose, classification, depth (MoGe-2's point map in 3D, saved as PLY), background removal, text recognition (OCR, Japanese included), tap-to-cut-out segmentation (SAM 2), scene parsing and ×4 super-resolution — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded. Compare two models side by side on the same frame, or press **⏱ Benchmark** to measure how fast each model runs on your device and copy the table. Install it as an app and it works offline with the models you have already run.
 
 ```bash
 python -m http.server 8000      # from the repository root, then open http://localhost:8000/web/
