@@ -270,3 +270,19 @@ test("pipelines: people counting on the sample video", async ({ page }) => {
   await waitForApp(page, () => window.mlmcLast?.counts.fwd === 0 && window.mlmcLast.counts.back === 0);
   expect(errors).toEqual([]);
 });
+
+test("pipelines: compare ByteTrack and OC-SORT side by side", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=recipe_people_count");
+  await page.click("#start");
+  await waitForApp(page, () => window.mlmcLast?.kind === "tracks", 150_000);
+  await page.click("#results .count-compare");
+  await waitForApp(page, () => window.mlmcLast?.kind === "tracks" && window.mlmcLastB?.kind === "tracks", 150_000);
+  const st = await page.evaluate(() => [window.mlmcLast.stages.at(-1).name, window.mlmcLastB.stages.at(-1).name]);
+  expect(st).toEqual(["ByteTrack", "OC-SORT"]);
+  expect(await page.evaluate(() => location.hash)).toContain("vs=recipe_people_count_ocsort");
+  // one tap moves the line of both
+  await tapFrame(page, 320, 360, 640, 720); // left panel of the side-by-side view
+  await waitForApp(page, () => window.mlmcLast?.line.pos < 0.6 && window.mlmcLastB?.line.pos === window.mlmcLast.line.pos);
+  expect(errors).toEqual([]);
+});

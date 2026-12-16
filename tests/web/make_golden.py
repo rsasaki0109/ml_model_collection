@@ -111,15 +111,25 @@ def to_json(res) -> dict:
 TRACK_STEP, TRACK_FRAMES = 3, 50
 
 
-def tracking_golden(out_dir: Path) -> None:
-    """golden/bytetrack.json: per step the person detections (score >= 0.1) and the tracks
-    of tools/mlmc/tracking.py ByteTracker with tracking/bytetrack's parameters."""
-    import yaml
-    from tools.mlmc.tracking import ByteTracker
+TRACKERS = ["bytetrack", "ocsort"]
 
-    cfg = yaml.safe_load((ROOT / "tracking" / "bytetrack" / "model.yaml").read_text(encoding="utf-8"))["tracker"]
+
+def tracking_golden(out_dir: Path, name: str) -> None:
+    """golden/<tracker>.json: per step the person detections (score >= 0.1) and the tracks of
+    tools/mlmc/tracking.py's tracker with tracking/<tracker>'s parameters (BoT-SORT is left out:
+    its camera-motion compensation uses OpenCV optical flow and RANSAC, not ported)."""
+    import yaml
+    from tools.mlmc.tracking import ByteTracker, OCSortTracker, _box_from_xysr, _OCTrack
+
+    cfg = yaml.safe_load((ROOT / "tracking" / name / "model.yaml").read_text(encoding="utf-8"))["tracker"]
     det = get_model("dfine_n").load_runner(provider="cpu", score_thr=cfg["det_score_floor"])
-    tracker = ByteTracker(**cfg["params"])
+    tracker = {"bytetrack": ByteTracker, "ocsort": OCSortTracker}[cfg["algorithm"]](**cfg["params"])
+
+    def box_of(t):  # the reported box, as TrackingRunner.postprocess
+        if isinstance(t, _OCTrack):
+            return t.last_obs if t.last_obs is not None else _box_from_xysr(t.x)
+        return t.box
+
     cap = cv2.VideoCapture(str(ROOT / "assets" / "demo.mp4"))
     steps, i = [], 0
     while len(steps) < TRACK_FRAMES:
@@ -135,22 +145,23 @@ def tracking_golden(out_dir: Path) -> None:
         boxes = np.round(np.asarray(d.boxes, np.float64).reshape(-1, 4)[keep], 3)
         scores = np.round(np.asarray(d.scores, np.float64)[keep], 5)
         tracks = tracker.update(boxes, scores, ["person"] * len(keep))
-        out = [t for t in tracks if (t.box[2] - t.box[0]) / max(t.box[3] - t.box[1], 1e-6) <= cfg["aspect_ratio_max"]]
+        out = [(t, b) for t in tracks if ((b := np.asarray(box_of(t)))[2] - b[0]) / max(b[3] - b[1], 1e-6)
+               <= cfg["aspect_ratio_max"]]
         steps.append({"dets": [{"box": b.tolist(), "score": float(s)} for b, s in zip(boxes, scores)],
-                      "tracks": [{"id": int(t.id), "box": np.round(t.box, 4).tolist()} for t in out]})
-    data = {"tracker": "bytetrack", "detector": "dfine_n", "video": "assets/demo.mp4", "step": TRACK_STEP,
+                      "tracks": [{"id": int(t.id), "box": np.round(b, 4).tolist()} for t, b in out]})
+    data = {"tracker": name, "detector": "dfine_n", "video": "assets/demo.mp4", "step": TRACK_STEP,
             "params": cfg["params"], "aspect_ratio_max": cfg["aspect_ratio_max"], "steps": steps}
-    (out_dir / "bytetrack.json").write_text(json.dumps(data) + "\n", encoding="utf-8")
-    print(f"[bytetrack] {len(steps)} steps, {max(t['id'] for s in steps for t in s['tracks'])} ids -> golden/bytetrack.json")
+    (out_dir / f"{name}.json").write_text(json.dumps(data) + "\n", encoding="utf-8")
+    print(f"[{name}] {len(steps)} steps, {max(t['id'] for s in steps for t in s['tracks'])} ids -> golden/{name}.json")
 
 
 def main() -> None:
-    names = sys.argv[1:] or MODELS + ["bytetrack"]
+    names = sys.argv[1:] or MODELS + TRACKERS
     out_dir = Path(__file__).parent / "golden"
     out_dir.mkdir(exist_ok=True)
-    if "bytetrack" in names:
-        tracking_golden(out_dir)
-        names = [n for n in names if n != "bytetrack"]
+    for name in [n for n in names if n in TRACKERS]:
+        tracking_golden(out_dir, name)
+    names = [n for n in names if n not in TRACKERS]
     for name in names:
         fixture = FIXTURES.get(name, "frame.png")
         frame = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))

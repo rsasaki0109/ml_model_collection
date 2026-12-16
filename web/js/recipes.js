@@ -7,18 +7,26 @@
 
 import { hslRgb } from "./render.js";
 import { labelColor } from "./imgproc.js";
-import { ByteTracker, LineCounter } from "./tracker.js";
+import { LineCounter, createTracker } from "./tracker.js";
 
-// tracking/bytetrack/model.yaml: ByteTrack demo defaults, detector boxes down to 0.1, pedestrians' aspect limit
-const BYTETRACK = {
-  det_score_floor: 0.1, aspect_ratio_max: 1.6,
-  params: { track_thresh: 0.5, low_thresh: 0.1, match_thresh: 0.8, second_thresh: 0.5, unconfirmed_thresh: 0.7, track_buffer: 30, min_box_area: 10 },
+// tracking/<tracker>/model.yaml (tracker:): detector boxes down to 0.1, the pedestrians' aspect limit, and the
+// published defaults (ByteTrack: tools/demo_track.py; OC-SORT: OCSort(...)). Checked by tests/web/tracker.spec.mjs.
+export const TRACKERS = {
+  bytetrack: {
+    display: "ByteTrack", det_score_floor: 0.1, aspect_ratio_max: 1.6,
+    params: { track_thresh: 0.5, low_thresh: 0.1, match_thresh: 0.8, second_thresh: 0.5, unconfirmed_thresh: 0.7, track_buffer: 30, min_box_area: 10 },
+  },
+  ocsort: {
+    display: "OC-SORT", det_score_floor: 0.1, aspect_ratio_max: 1.6,
+    params: { det_thresh: 0.6, max_age: 30, min_hits: 3, iou_threshold: 0.3, delta_t: 3, inertia: 0.2, min_box_area: 10 },
+  },
 };
 
 /** name -> stages (catalog models, in order), runner and settings. */
 export const RECIPES = [
   { name: "recipe_face_blur", stages: ["yunet_n"], runner: "face_blur", settings: { score_thr: 0.5, block: 7 } },
-  { name: "recipe_people_count", stages: ["dfine_n"], runner: "people_count", settings: { line_axis: "x", line_pos: 0.5, trail: 30 } },
+  { name: "recipe_people_count", stages: ["dfine_n"], runner: "people_count", settings: { tracker: "bytetrack", line_axis: "x", line_pos: 0.5, trail: 30 } },
+  { name: "recipe_people_count_ocsort", stages: ["dfine_n"], runner: "people_count", settings: { tracker: "ocsort", line_axis: "x", line_pos: 0.5, trail: 30 } },
   { name: "recipe_labeled_3d", stages: ["moge2_vits", "segformer_b0_ade"], runner: "labeled_3d", settings: {} },
 ];
 
@@ -139,15 +147,18 @@ class Labeled3d extends Recipe {
 }
 
 /**
- * D-FINE-N people -> ByteTrack (tracker.js, checked against tools/mlmc/tracking.py) -> line counter.
+ * D-FINE-N people -> ByteTrack or OC-SORT (tracker.js, checked against tools/mlmc/tracking.py) -> line counter.
  * Stateful: tracks, trails and counts carry over frames until reset() (a new video, camera or photo).
  */
 class PeopleCount extends Recipe {
-  partSettings() { return { score_thr: BYTETRACK.det_score_floor }; }
+  get cfg() { return TRACKERS[this.s.tracker]; }
+
+  partSettings() { return { score_thr: this.cfg.det_score_floor }; }
 
   async init(ctx) {
     await super.init(ctx);
-    this.tracker = new ByteTracker(BYTETRACK.params);
+    this.tracker = createTracker(this.s.tracker, this.cfg.params);
+    this.lastSeen = new Map();
     this.counter = new LineCounter(this.s.line_axis, this.s.line_pos);
     this.trails = new Map();
   }
@@ -157,6 +168,7 @@ class PeopleCount extends Recipe {
     this.tracker?.reset();
     this.counter?.reset();
     this.trails?.clear();
+    this.lastSeen?.clear();
   }
 
   /** Move the counting line (counts start again). */
@@ -171,17 +183,18 @@ class PeopleCount extends Recipe {
     const t1 = performance.now();
     const dets = outs[0].result.items.filter((d) => d.label === "person");
     const tracks = this.tracker.update(dets)
-      .filter((t) => (t.box[2] - t.box[0]) / Math.max(t.box[3] - t.box[1], 1e-6) <= BYTETRACK.aspect_ratio_max);
+      .filter((t) => (t.box[2] - t.box[0]) / Math.max(t.box[3] - t.box[1], 1e-6) <= this.cfg.aspect_ratio_max);
     const crossed = this.counter.update(tracks, W, H);
-    const live = new Set(tracks.map((t) => t.id));
+    const step = this.tracker.frame;
     for (const t of tracks) {
       const tr = this.trails.get(t.id) ?? [];
       tr.push([(t.box[0] + t.box[2]) / 2, t.box[3]]);
       if (tr.length > this.s.trail) tr.shift();
       this.trails.set(t.id, tr);
+      this.lastSeen.set(t.id, step);
     }
-    for (const id of this.trails.keys()) if (!live.has(id) && !this.tracker.lost.some((t) => t.id === id)) this.trails.delete(id);
-    stages.push({ name: "ByteTrack", ms: performance.now() - t1 });
+    for (const [id, k] of this.lastSeen) if (step - k > 30) { this.trails.delete(id); this.lastSeen.delete(id); }
+    stages.push({ name: this.cfg.display, ms: performance.now() - t1 });
     return {
       result: {
         kind: "tracks",

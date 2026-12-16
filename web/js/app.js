@@ -377,6 +377,8 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
     }
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
+    // comparing trackers: start both from the same frame
+    if (state.compare && m.runner === "people_count") for (const r of countRunners()) r.reset();
     state.fps = 0;
     setupTuning();
     ui.loading.hidden = true;
@@ -630,9 +632,11 @@ async function step(el, W, H) {
  * elements are kept and only updated: a button or slider replaced under the pointer
  * would lose the click or the drag.
  */
-let countUi = null;
-function countControls(res, runner) {
-  if (!countUi) {
+const countUi = [];                       // per slot
+/** The people-counting runners of the active slots (compare mode keeps their lines in step). */
+const countRunners = () => activeSlots().map((i) => state.slots[i].runner).filter((r) => r?.setLine);
+function countControls(res, slot) {
+  if (!countUi[slot]) {
     const bar = document.createElement("div");
     bar.className = "sam-bar";
     const mode = document.createElement("div");
@@ -640,7 +644,7 @@ function countControls(res, runner) {
     const axes = ["x", "y"].map((axis) => {
       const b = document.createElement("button");
       b.dataset.axis = axis;
-      b.onclick = () => { countUi.runner?.setLine(axis, countUi.runner.s.line_pos); refreshTracks(); };
+      b.onclick = () => { for (const r of countRunners()) r.setLine(axis, r.s.line_pos); refreshTracks(); };
       mode.append(b);
       return b;
     });
@@ -648,21 +652,31 @@ function countControls(res, runner) {
     lab.className = "sr-split";
     lab.innerHTML = "<span></span><input type=range min=0.05 max=0.95 step=0.01>";
     const range = lab.lastChild;
-    range.oninput = () => { countUi.runner?.setLine(countUi.runner.s.line_axis, Number(range.value)); refreshTracks(); };
+    range.oninput = () => { for (const r of countRunners()) r.setLine(r.s.line_axis, Number(range.value)); refreshTracks(); };
     const zero = document.createElement("button");
     zero.className = "count-reset";
-    zero.onclick = () => { countUi.runner?.reset(); refreshTracks(); };
-    bar.append(mode, lab, zero);
+    zero.onclick = () => { for (const r of countRunners()) r.reset(); refreshTracks(); };
+    // the same counting with the other tracker, side by side
+    const cmp = document.createElement("button");
+    cmp.className = "count-compare";
+    cmp.onclick = () => {
+      const other = byName(state.slots[0].model?.name === "recipe_people_count" ? "recipe_people_count_ocsort" : "recipe_people_count");
+      if (!other) return;
+      state.selected[1] = other;
+      setCompare(true);
+    };
+    bar.append(mode, lab, zero, cmp);
     const tip = document.createElement("p");
     tip.className = "sam-tip muted";
-    countUi = { bar, axes, lab, range, zero, tip };
+    countUi[slot] = { bar, axes, lab, range, zero, cmp, tip };
   }
-  const u = countUi;
-  u.runner = runner;
+  const u = countUi[slot];
   u.axes.forEach((b) => { b.textContent = t(`count.axis.${b.dataset.axis}`); b.classList.toggle("active", res.line.axis === b.dataset.axis); });
   u.lab.firstChild.textContent = t("count.pos");
   if (document.activeElement !== u.range) u.range.value = res.line.pos;
   u.zero.textContent = t("count.reset");
+  u.cmp.textContent = t("count.compare");
+  u.cmp.hidden = state.compare;
   u.tip.textContent = t(state.source === "image" ? "count.tipImage" : "count.tip");
   return [u.bar, u.tip];
 }
@@ -723,8 +737,8 @@ function resultNodes(res, model = null) {
       const c = res.counts, x = res.line.axis === "x";
       tag(t(x ? "count.lr" : "count.ud", { f: c.fwd, b: c.back }));
       tag(t("count.now", { n: res.items.length, seen: c.seen }));
-      const runner = state.slots.find((s) => s.out?.result === res)?.runner;
-      nodes.push(...countControls(res, runner));
+      const slot = Math.max(0, state.slots.findIndex((s) => s.out?.result === res));
+      if (!(state.compare && slot === 1)) nodes.push(...countControls(res, slot)); // one set: the lines move together
       break;
     }
     case "classes":
@@ -1231,7 +1245,7 @@ function bind() {
     if (!out) return;
     if (out.result.kind === "tracks") { // move the counting line to the tap
       const { axis } = out.result.line;
-      state.slots[h.slot].runner.setLine(axis, axis === "x" ? h.x / state.last.W : h.y / state.last.H);
+      for (const r of countRunners()) r.setLine(axis, axis === "x" ? h.x / state.last.W : h.y / state.last.H);
       refreshTracks();
       return;
     }

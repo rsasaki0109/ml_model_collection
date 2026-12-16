@@ -117,7 +117,7 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
     ctx.font = `800 ${big}px system-ui, sans-serif`;
     const pad = big * 0.4, bw = Math.max(...text.map((x) => ctx.measureText(x).width)) + 2 * pad, bh = big * 1.4;
     const boxes = axis === "x"
-      ? [[L - bw - pad, pad], [L + pad, pad]]
+      ? [[L - bw - pad, H - bh - pad * 4], [L + pad, H - bh - pad * 4]] // bottom: the top has the labels / HUD
       : [[W - bw - pad, L - bh - pad], [W - bw - pad, L + pad]];
     boxes.forEach(([bx, by], i) => {
       ctx.fillStyle = "rgba(10,13,20,.75)";
