@@ -8,6 +8,7 @@ import { initBench } from "./bench.js";
 import { classAt, depthAt, drawResult } from "./render.js";
 import { open3d, plyBlob } from "./view3d.js";
 import { createRecipe, recipeEntries } from "./recipes.js";
+import { recordFormat, startRecording } from "./record.js";
 import { labelColor, quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
@@ -36,7 +37,7 @@ const ui = {
   viewer: $("viewer"), view: $("view"), hudModel: $("hud-model"), hudPerf: $("hud-perf"),
   empty: $("empty"), start: $("start"), loading: $("loading"), loadingTitle: $("loading-title"),
   loadingBar: $("loading-bar"), loadingDetail: $("loading-detail"), toast: $("toast"),
-  pause: $("pause"), flip: $("flip"), snapshot: $("snapshot"), fullscreen: $("fullscreen"),
+  pause: $("pause"), flip: $("flip"), record: $("record"), recChip: $("rec-chip"), snapshot: $("snapshot"), fullscreen: $("fullscreen"),
   srcSample: $("src-sample"), srcCamera: $("src-camera"), srcMedia: $("src-media"), mediaFile: $("media-file"),
   thrList: $("thr-list"), blendWrap: $("blend-wrap"), blend: $("blend"),
   results: $("results"), tasks: $("tasks"), models: $("models"), onnxFile: $("onnx-file"),
@@ -111,7 +112,16 @@ async function sourceOf(m) {
 const requiredModels = (m) => (m.requires || []).map(byName).filter(Boolean);
 
 /** ``m`` and the models it requires (a recipe has no file of its own). */
-const filesOf = (m) => (m.recipe ? requiredModels(m) : [m, ...requiredModels(m)]);
+const filesOf = (m) => {
+  const out = [];
+  const add = (x) => {
+    if (out.includes(x)) return;
+    if (!x.recipe) out.push(x);
+    requiredModels(x).forEach(add); // a recipe's models may need others (DWPose: its person detector)
+  };
+  add(m);
+  return out;
+}
 
 /** True if every file of ``m`` and of the models it requires is cached. */
 async function cachedAll(m) {
@@ -279,6 +289,7 @@ async function selectModel(m, slot) {
 
 function setCompare(on) {
   close3d();
+  stopRecording(); // the canvas changes size
   state.compare = on;
   if (on) {
     state.focus = state.selected[1] ? 0 : 1;
@@ -361,20 +372,22 @@ async function loadModel(m, slot = 0, fileBytes = null, fileName = null) {
       used = s.used;
       runner = createRunner(state.ort, s.session, m, ctx);
     }
-    if (runner.init) {
-      await runner.init({
-        files,
-        createSession: async (b, name) => (await createSession(b, externalData(files, name))).session,
-        // another catalog model this one runs first (DWPose: D-FINE-N person boxes)
-        loadModel: async (name, settings = {}) => {
-          const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
-          showLoading(`${t("load.session")} — ${tag} (${name})`, b.byteLength, b.byteLength);
-          const { session: ss, used: u } = await createSession(b);
-          used ??= u;
-          return createRunner(state.ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
-        },
-      });
-    }
+    const initCtx = {
+      files,
+      createSession: async (b, name) => (await createSession(b, externalData(files, name))).session,
+      // another catalog model this one runs (DWPose: D-FINE-N person boxes; a recipe: its stages),
+      // initialised in turn (a recipe stage may load its own: DWPose in the rep counter)
+      loadModel: async (name, settings = {}) => {
+        const { model, bytes: b } = await modelBytes(name, (got, total) => showLoading(`${t("load.downloading")} — ${tag} (${name})`, got, total));
+        showLoading(`${t("load.session")} — ${tag} (${name})`, b.byteLength, b.byteLength);
+        const { session: ss, used: u } = await createSession(b);
+        used ??= u;
+        const r = createRunner(state.ort, ss, { ...model, settings: { ...model.settings, ...settings } }, { labels: state.catalog.labels, classnames: state.classnames });
+        if (r.init) await r.init({ ...initCtx, files: {} });
+        return r;
+      },
+    };
+    if (runner.init) await runner.init(initCtx);
     if (state.slots[slot].runner) releaseSlot(slot);
     state.slots[slot] = { model: m, runner, used, out: null };
     // comparing trackers: start both from the same frame
@@ -441,6 +454,8 @@ function markSource(kind) {
   ui.srcMedia.classList.toggle("active", kind === "image" || kind === "media-video");
   ui.flip.hidden = kind !== "camera";
   ui.pause.hidden = kind === "image" || !kind;
+  stopRecording();
+  ui.record.hidden = kind === "image" || !kind || !recordFormat();
   ui.empty.hidden = true;
 }
 
@@ -558,6 +573,7 @@ function redraw() {
       drawResult(viewCtx, frame, slot.out.result, W, H, state.catalog.labels, {
         blend: Number(ui.blend.value), hint: t("sam.hint"),
         sr: { ...state.srView, left: t("sr.bicubic"), right: slot.model?.display_name ?? "model" },
+        repName: slot.out.result.kind === "reps" ? t(`rep.${slot.out.result.exercise}`) : undefined,
       });
     } else if (state.compare) {
       viewCtx.fillStyle = "rgba(5,7,12,.6)";
@@ -681,6 +697,37 @@ function countControls(res, slot) {
   return [u.bar, u.tip];
 }
 
+/** Rep counter controls: the exercise and a reset (kept across frames, like countControls). */
+const repUi = [];
+function repControls(res, slot) {
+  if (!repUi[slot]) {
+    const bar = document.createElement("div");
+    bar.className = "sam-bar";
+    const mode = document.createElement("div");
+    mode.className = "sam-mode";
+    const runner = () => state.slots[slot].runner;
+    const exs = ["squat", "pushup", "curl"].map((ex) => {
+      const b = document.createElement("button");
+      b.dataset.ex = ex;
+      b.onclick = () => { runner()?.setExercise(ex); refreshTracks(); };
+      mode.append(b);
+      return b;
+    });
+    const zero = document.createElement("button");
+    zero.className = "rep-reset";
+    zero.onclick = () => { runner()?.reset(); refreshTracks(); };
+    bar.append(mode, zero);
+    const tip = document.createElement("p");
+    tip.className = "sam-tip muted";
+    repUi[slot] = { bar, exs, zero, tip };
+  }
+  const u = repUi[slot];
+  u.exs.forEach((b) => { b.textContent = t(`rep.${b.dataset.ex}`); b.classList.toggle("active", res.exercise === b.dataset.ex); });
+  u.zero.textContent = t("count.reset");
+  u.tip.textContent = t(`rep.tip.${res.exercise}`);
+  return [u.bar, u.tip];
+}
+
 /** People counting: after moving the line or resetting, redraw now (a still photo has no next frame). */
 function refreshTracks() {
   if (state.source === "image") processImage();
@@ -739,6 +786,15 @@ function resultNodes(res, model = null) {
       tag(t("count.now", { n: res.items.length, seen: c.seen }));
       const slot = Math.max(0, state.slots.findIndex((s) => s.out?.result === res));
       if (!(state.compare && slot === 1)) nodes.push(...countControls(res, slot)); // one set: the lines move together
+      break;
+    }
+    case "reps": {
+      tag(t("rep.count", { n: res.reps, ex: t(`rep.${res.exercise}`) }));
+      if (res.angle != null) tag(t("rep.angle", { a: Math.round(res.angle) }));
+      else tag(t("rep.none"));
+      if (res.depths.length) tag(t("rep.depths", { list: res.depths.map((d) => `${d}°`).join(" · ") }));
+      const slot = Math.max(0, state.slots.findIndex((s) => s.out?.result === res));
+      nodes.push(...repControls(res, slot));
       break;
     }
     case "classes":
@@ -1057,6 +1113,44 @@ async function loop() {
 
 // --- viewer actions -------------------------------------------------------------------
 
+/** Record the viewer (frame + overlays, both panels in compare mode) to a video file. */
+let recording = null;
+function toggleRecording() {
+  if (recording) { stopRecording(); return; }
+  try {
+    recording = startRecording(ui.view);
+  } catch (e) {
+    toast(e.message, { error: true });
+    return;
+  }
+  if (state.paused) setPaused(false);
+  ui.record.classList.add("rec");
+  ui.record.title = t("rec.stop");
+  ui.recChip.hidden = false;
+  const tick = () => {
+    if (!recording) return;
+    const s = Math.floor((performance.now() - recording.started) / 1000);
+    ui.recChip.textContent = `● ${t("rec.chip")} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    setTimeout(tick, 250);
+  };
+  tick();
+}
+function stopRecording() {
+  const r = recording;
+  if (!r) return;
+  recording = null;
+  ui.record.classList.remove("rec");
+  ui.record.title = t("rec.start");
+  ui.recChip.hidden = true;
+  r.stop().then((blob) => {
+    if (!blob.size) return;
+    const names = loadedSlots().map((i) => state.slots[i].model.name).join("-vs-") || "video";
+    window.mlmcRecording = { size: blob.size, type: blob.type }; // for automated checks
+    download(blob, `mlmc-${names}-${Date.now()}.${r.ext}`);
+    toast(t("rec.saved", { mb: (blob.size / 1e6).toFixed(1) }));
+  });
+}
+
 function snapshot() {
   ui.view.toBlob((blob) => {
     if (!blob) return;
@@ -1135,7 +1229,7 @@ async function prepareOffline() {
     // the page's own files: request them so the service worker stores the current copies
     const files = ["./", "index.html", "style.css", "catalog.json", "manifest.webmanifest", "data/imagenet_classnames.txt",
       "js/app.js", "js/bench.js", "js/i18n.js", "js/imgproc.js", "js/loader.js", "js/ocr.js", "js/render.js", "js/runners.js", "js/sam.js",
-      "js/view3d.js", "js/recipes.js", "js/tracker.js", SAMPLE_VIDEO];
+      "js/view3d.js", "js/recipes.js", "js/tracker.js", "js/record.js", "js/reps.js", SAMPLE_VIDEO];
     await Promise.all(files.map((f) => fetch(f, { cache: "no-cache" }).catch(() => null)));
     toast(t("off.done"), { ms: 2500 });
   } catch (e) {
@@ -1225,6 +1319,7 @@ function bind() {
   };
   ui.pause.onclick = () => setPaused(!state.paused);
   ui.snapshot.onclick = snapshot;
+  ui.record.onclick = toggleRecording;
   ui.fullscreen.onclick = toggleFullscreen;
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") ui.viewer.classList.remove("immersive");

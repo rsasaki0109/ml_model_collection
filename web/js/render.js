@@ -127,6 +127,75 @@ export function drawResult(ctx, frame, res, W, H, labels, opts = {}) {
     });
     return;
   }
+  if (res.kind === "reps") {
+    // pipeline: body skeletons (the person followed in colour), the measured joint angle, the count and a depth gauge
+    const sk = labels.coco17_skeleton, thr = 0.3;
+    const bone = (k, a, b) => { ctx.beginPath(); ctx.moveTo(k[a][0], k[a][1]); ctx.lineTo(k[b][0], k[b][1]); ctx.stroke(); };
+    for (const p of res.poses) {
+      if (p === res.subject) continue;
+      ctx.strokeStyle = "rgba(255,255,255,.35)";
+      ctx.lineWidth = lw;
+      for (const [a, b] of sk) if (p.keypoints[a][2] > thr && p.keypoints[b][2] > thr) bone(p.keypoints, a, b);
+    }
+    const p = res.subject;
+    const hot = res.phase === "down" ? "#22d3ee" : "#facc15";
+    if (p) {
+      const k = p.keypoints;
+      for (const [a, b] of sk) {
+        if (k[a][2] <= thr || k[b][2] <= thr) continue;
+        ctx.strokeStyle = LEFT.has(a) && LEFT.has(b) ? "#ff8c00" : RIGHT.has(a) && RIGHT.has(b) ? "#0078ff" : "#00c800";
+        ctx.lineWidth = lw * 1.5;
+        bone(k, a, b);
+      }
+      for (const [a, b, c] of res.sides) { // the limbs that are measured, and the angle at the joint
+        ctx.strokeStyle = hot;
+        ctx.lineWidth = lw * 3;
+        bone(k, a, b);
+        bone(k, b, c);
+        const r = Math.max(fs * 1.4, Math.min(Math.hypot(k[a][0] - k[b][0], k[a][1] - k[b][1]), Math.hypot(k[c][0] - k[b][0], k[c][1] - k[b][1])) * 0.35);
+        const t1 = Math.atan2(k[a][1] - k[b][1], k[a][0] - k[b][0]), t2 = Math.atan2(k[c][1] - k[b][1], k[c][0] - k[b][0]);
+        let d = t2 - t1;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        ctx.fillStyle = res.phase === "down" ? "rgba(34,211,238,.3)" : "rgba(250,204,21,.3)";
+        ctx.beginPath();
+        ctx.moveTo(k[b][0], k[b][1]);
+        ctx.arc(k[b][0], k[b][1], r, t1, t1 + d, d < 0);
+        ctx.closePath();
+        ctx.fill();
+      }
+      for (const [x, y, sc] of k.slice(0, 17)) {
+        if (sc <= thr) continue;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(x, y, lw * 1.5, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+      if (res.angle != null && res.sides.length) {
+        const [, b] = res.sides[0];
+        label(ctx, `${Math.round(res.angle)}°`, k[b][0] + fs, k[b][1], hot, fs * 1.2);
+      }
+    }
+    // count panel, bottom left: gauge (up .. down) and the number of repetitions
+    const big = Math.round(fs * 3.2), pad = fs * 0.7, gw = fs * 0.9;
+    ctx.font = `800 ${big}px system-ui, sans-serif`;
+    const num = String(res.reps), nw = ctx.measureText(num).width;
+    ctx.font = `600 ${fs}px system-ui, sans-serif`;
+    const name = opts.repName ?? res.exercise, tw = ctx.measureText(name).width;
+    const bw = pad * 3 + gw + Math.max(nw, tw), bh = big + fs * 2.2, bx = pad, by = H - bh - pad;
+    ctx.fillStyle = res.counted ? "rgba(34,197,94,.85)" : "rgba(10,13,20,.75)";
+    ctx.fillRect(bx, by, bw, bh);
+    const gx = bx + pad, gy = by + pad, gh = bh - 2 * pad;
+    ctx.fillStyle = "rgba(255,255,255,.15)";
+    ctx.fillRect(gx, gy, gw, gh);
+    ctx.fillStyle = hot;
+    ctx.fillRect(gx, gy, gw, gh * res.progress);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(name, gx + gw + pad, by + pad + fs * 0.85);
+    ctx.font = `800 ${big}px system-ui, sans-serif`;
+    ctx.fillText(num, gx + gw + pad, by + bh - pad * 0.9);
+    return;
+  }
   if (res.kind === "anonymized") {
     // pipeline: a mosaic over each face (box grown by 20 %), about ``block`` cells across
     for (const f of res.items) {

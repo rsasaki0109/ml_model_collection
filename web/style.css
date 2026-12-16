@@ -291,7 +291,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); }
 .tag.swatch::before { content: ""; display: inline-block; width: .8em; height: .8em; border-radius: 3px; background: var(--c); margin-right: .4em; vertical-align: -1px; }
 .sr-split { display: inline-flex; align-items: center; gap: 8px; font-size: .9em; color: var(--muted); }
 .sr-split input { width: 140px; accent-color: var(--accent); }
-.sam-mode button.active[data-zoom], .sam-mode button.active[data-color], .sam-mode button.active[data-axis] { background: var(--accent); color: #fff; }
+.sam-mode button.active[data-zoom], .sam-mode button.active[data-color], .sam-mode button.active[data-axis], .sam-mode button.active[data-ex] { background: var(--accent); color: #fff; }
 /* 3D view of a point map (view3d.js), over the viewer */
 .view3d { position: absolute; inset: 0; z-index: 4; background: #0a0d14; }
 .view3d canvas { width: 100%; height: 100%; touch-action: none; cursor: grab; }
@@ -304,3 +304,9 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(2px); }
 .stages .arrow { color: var(--muted); }
 .stages .tag.stage b { font-weight: 600; color: var(--accent); }
 .stages .badge { margin-left: auto; }
+
+/* recording */
+.rec-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #ef4444; vertical-align: middle; }
+#record.rec .rec-dot { border-radius: 3px; animation: rec-blink 1s steps(2, start) infinite; }
+.rec-chip { background: rgba(239, 68, 68, .9); color: #fff; border-color: transparent; }
+@keyframes rec-blink { to { opacity: .35; } }

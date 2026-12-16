@@ -268,6 +268,14 @@ test("pipelines: people counting on the sample video", async ({ page }) => {
   await waitForApp(page, () => Math.abs(window.mlmcLast?.line.pos - 0.75) < 0.02);
   await page.click("#results .count-reset");
   await waitForApp(page, () => window.mlmcLast?.counts.fwd === 0 && window.mlmcLast.counts.back === 0);
+  // record the viewer (frame + boxes) to a video file
+  await page.click("#record");
+  await expect(page.locator("#rec-chip")).toBeVisible();
+  await page.waitForTimeout(2500);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#record")]);
+  expect(dl.suggestedFilename()).toMatch(/^mlmc-recipe_people_count-\d+\.(webm|mp4)$/);
+  expect(fs.statSync(await dl.path()).size).toBeGreaterThan(10_000);
+  await expect(page.locator("#rec-chip")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -284,5 +292,21 @@ test("pipelines: compare ByteTrack and OC-SORT side by side", async ({ page }) =
   // one tap moves the line of both
   await tapFrame(page, 320, 360, 640, 720); // left panel of the side-by-side view
   await waitForApp(page, () => window.mlmcLast?.line.pos < 0.6 && window.mlmcLastB?.line.pos === window.mlmcLast.line.pos);
+  expect(errors).toEqual([]);
+});
+
+test("pipelines: workout rep counter", async ({ page }) => {
+  const errors = watchErrors(page);
+  await openApp(page, "#model=recipe_rep_count");
+  await page.click("#start"); // DWPose-s and its person detector, on the sample clip
+  await waitForApp(page, () => window.mlmcLast?.kind === "reps" && window.mlmcLast.subject, 150_000);
+  const r = await page.evaluate(() => ({ stages: window.mlmcLast.stages.map((s) => s.name), ex: window.mlmcLast.exercise }));
+  expect(r).toEqual({ stages: ["DWPose-s", "reps"], ex: "squat" });
+  await expect(page.locator("#results .stages .badge.permissive")).toContainText("Apache-2.0");
+  await page.click("#results .sam-mode button[data-ex='pushup']");
+  await waitForApp(page, () => window.mlmcLast?.exercise === "pushup");
+  await expect(page.locator("#results .sam-mode button.active[data-ex='pushup']")).toBeVisible();
+  await page.click("#results .rep-reset");
+  await waitForApp(page, () => window.mlmcLast?.reps === 0);
   expect(errors).toEqual([]);
 });

@@ -8,6 +8,7 @@
 import { hslRgb } from "./render.js";
 import { labelColor } from "./imgproc.js";
 import { LineCounter, createTracker } from "./tracker.js";
+import { RepCounter } from "./reps.js";
 
 // tracking/<tracker>/model.yaml (tracker:): detector boxes down to 0.1, the pedestrians' aspect limit, and the
 // published defaults (ByteTrack: tools/demo_track.py; OC-SORT: OCSort(...)). Checked by tests/web/tracker.spec.mjs.
@@ -27,6 +28,7 @@ export const RECIPES = [
   { name: "recipe_face_blur", stages: ["yunet_n"], runner: "face_blur", settings: { score_thr: 0.5, block: 7 } },
   { name: "recipe_people_count", stages: ["dfine_n"], runner: "people_count", settings: { tracker: "bytetrack", line_axis: "x", line_pos: 0.5, trail: 30 } },
   { name: "recipe_people_count_ocsort", stages: ["dfine_n"], runner: "people_count", settings: { tracker: "ocsort", line_axis: "x", line_pos: 0.5, trail: 30 } },
+  { name: "recipe_rep_count", stages: ["dwpose_s"], runner: "rep_count", settings: { exercise: "squat", max_people: 3 } },
   { name: "recipe_labeled_3d", stages: ["moge2_vits", "segformer_b0_ade"], runner: "labeled_3d", settings: {} },
 ];
 
@@ -52,7 +54,10 @@ export function recipeEntries(catalog, t) {
   const byName = (n) => catalog.models.find((m) => m.name === n);
   return RECIPES.filter((r) => r.stages.every(byName)).map((r) => {
     const parts = r.stages.map(byName);
-    const lic = chainLicense(parts);
+    const all = [];  // the stages and the models they load (DWPose: its person detector)
+    const add = (m) => { if (m && !all.includes(m)) { all.push(m); (m.requires || []).map(byName).forEach(add); } };
+    parts.forEach(add);
+    const lic = chainLicense(all);
     return {
       name: r.name,
       recipe: true,
@@ -61,7 +66,7 @@ export function recipeEntries(catalog, t) {
       settings: { ...r.settings },
       requires: r.stages,
       license: lic,
-      license_file: parts.find((m) => m.license_file && m === lic.from)?.license_file ?? null,
+      license_file: all.find((m) => m.license_file && m === lic.from)?.license_file ?? null,
       page: "web#pipeline-recipes",
       get display_name() { return t(`recipe.${r.name}.name`); },
       get summary() { return `${t(`recipe.${r.name}.summary`)} ${parts.map((m) => m.display_name).join(" → ")}.`; },
@@ -210,7 +215,44 @@ class PeopleCount extends Recipe {
   }
 }
 
-const RECIPE_RUNNERS = { face_blur: FaceBlur, labeled_3d: Labeled3d, people_count: PeopleCount };
+/**
+ * DWPose-s body keypoints (person boxes from D-FINE-N) -> repetition counter (reps.js):
+ * squats, push-ups or curls of the person in front of the camera. Stateful like PeopleCount.
+ */
+class RepCount extends Recipe {
+  partSettings() { return { max_people: this.s.max_people }; }
+
+  async init(ctx) {
+    await super.init(ctx);
+    this.counter = new RepCounter(this.s.exercise);
+  }
+
+  reset() {
+    super.reset();
+    this.counter?.reset();
+  }
+
+  /** Change the exercise (the count starts again). */
+  setExercise(name) {
+    this.s = { ...this.s, exercise: name };
+    this.counter.setExercise(name);
+  }
+
+  async run(src, W, H) {
+    const t0 = performance.now();
+    const { outs, stages } = await this.runParts(src, W, H);
+    const t1 = performance.now();
+    const poses = outs[0].result.items;
+    const st = this.counter.update(poses);
+    stages.push({ name: "reps", ms: performance.now() - t1 });
+    return {
+      result: { kind: "reps", poses, ...st, stages },
+      ms: { pre: 0, infer: performance.now() - t0, post: 0 },
+    };
+  }
+}
+
+const RECIPE_RUNNERS = { face_blur: FaceBlur, labeled_3d: Labeled3d, people_count: PeopleCount, rep_count: RepCount };
 
 export function createRecipe(model, ctx) {
   const R = RECIPE_RUNNERS[model.runner];
