@@ -6,6 +6,7 @@
 import { createRunner } from "./runners.js";
 import { initBench } from "./bench.js";
 import { classAt, depthAt, drawResult } from "./render.js";
+import { open3d, plyBlob } from "./view3d.js";
 import { labelColor, quantile } from "./imgproc.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import {
@@ -258,6 +259,7 @@ function updateHash() {
 
 let fileSlot = 0;
 async function selectModel(m, slot) {
+  close3d();
   state.selected[slot] = m;
   updateHash();
   renderSlots();
@@ -269,6 +271,7 @@ async function selectModel(m, slot) {
 }
 
 function setCompare(on) {
+  close3d();
   state.compare = on;
   if (on) {
     state.focus = state.selected[1] ? 0 : 1;
@@ -596,6 +599,7 @@ async function step(el, W, H) {
     const s = state.slots[0];
     ui.hudModel.textContent = `${s.model.display_name} · ${s.used}`;
   }
+  if (state.view3d && state.slots[0].out?.result.points) state.view3d.update(state.slots[0].out.result);
   ui.hudPerf.hidden = false;
   ui.hudPerf.textContent = state.compare
     ? [state.slots[0].used, fps].filter(Boolean).join(" · ")
@@ -630,9 +634,25 @@ function resultNodes(res) {
     }
     case "faces": tag(t("res.faces", { n: res.items.length })); break;
     case "poses": tag(t("res.persons", { n: res.items.length })); break;
-    case "depth":
+    case "depth": {
       tag(res.metric ? t("res.metricDepth", { m: quantile(res.values.filter(Number.isFinite), 0.5).toFixed(2) }) : t("res.relDepth"));
+      if (!res.points || state.compare) break;
+      const bar = document.createElement("div");
+      bar.className = "sam-bar";
+      const open = document.createElement("button");
+      open.className = "primary view3d-toggle";
+      open.textContent = t(state.view3d ? "d3.close" : "d3.open");
+      open.onclick = () => toggle3d(res);
+      const ply = document.createElement("button");
+      ply.textContent = t("d3.ply");
+      ply.onclick = () => download(plyBlob(res), `mlmc-pointcloud-${Date.now()}.ply`);
+      bar.append(open, ply);
+      const tip = document.createElement("p");
+      tip.className = "sam-tip muted";
+      tip.textContent = t("d3.tip");
+      nodes.push(bar, tip);
       break;
+    }
     case "alpha": tag(t("res.alpha")); break;
     case "text": {
       if (!res.items.length) { tag(t("res.noText")); break; }
@@ -823,19 +843,40 @@ function promptAt(x, y, label) {
 }
 
 /** RGBA pixels {width, height, data} as a PNG download. */
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/** Open / close the 3D view of a point-map result over the viewer (video pauses while it is open). */
+function toggle3d(res) {
+  if (state.view3d) { state.view3d.close(); return; }
+  if (state.source && state.source !== "image") setPaused(true);
+  try {
+    state.view3d = open3d(ui.viewer, res, {
+      hint: t(matchMedia("(pointer: coarse)").matches ? "d3.hintTouch" : "d3.hint"),
+      onClose: () => { state.view3d = null; window.mlmc3d = null; showResults(); },
+    });
+  } catch (e) {
+    console.error(e);
+    toast(t("d3.noGl"), { error: true });
+    return;
+  }
+  window.mlmc3d = state.view3d; // for automated checks
+  showResults();
+}
+
+function close3d() { state.view3d?.close(); }
+
 function saveImage(img, what) {
   const c = document.createElement("canvas");
   c.width = img.w ?? img.width;
   c.height = img.h ?? img.height;
   c.getContext("2d").putImageData(new ImageData(img.data, c.width, c.height), 0, 0);
-  c.toBlob((blob) => {
-    if (!blob) return;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `mlmc-${what}-${Date.now()}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  }, "image/png");
+  c.toBlob((blob) => { if (blob) download(blob, `mlmc-${what}-${Date.now()}.png`); }, "image/png");
 }
 
 /** The masked object as a transparent PNG, cropped to its box. */

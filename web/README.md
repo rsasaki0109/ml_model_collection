@@ -65,7 +65,7 @@ not comparable to the TensorRT / onnxruntime numbers in `model.yaml`.
 | Object detection | D-FINE-N, D-FINE-S, RT-DETR-R18, YOLOX-S, YOLO26n | 📦 bundled · 📂 YOLO26n (AGPL exporter, not run in CI) |
 | Face detection | YuNet-n | ⬇ raw.githubusercontent.com |
 | Pose estimation | YOLO26n-pose | 📦 bundled |
-| Depth estimation | Depth-Anything-V2-S, MoGe-2-S (metric; tap the image to read metres) | 📦 bundled · ⬇ Hugging Face |
+| Depth estimation | Depth-Anything-V2-S, MoGe-2-S (metric; tap the image to read metres; **🧊 3D view** of its point map, orbit / pinch to zoom, and **save it as PLY**) | 📦 bundled · ⬇ Hugging Face |
 | Background removal | RVM-MobileNetV3 (recurrent: best on video / camera) | 📦 bundled |
 | Text (OCR) | PP-OCRv5-mobile-EN, PP-OCRv6-small (multilingual, Japanese included), PP-OCRv6-tiny | ⬇ Hugging Face (detector, recognizer and dictionary) |
 | Tap to cut out | EdgeTAM, SAM2.1-Hiera-T (promptable segmentation: tap to include, right-click / − to exclude, save the cut-out as a transparent PNG) | ⬇ Hugging Face (encoder and decoder, weights in `.onnx_data` files) |
@@ -196,6 +196,7 @@ web/
     ├── runners.js       JS ports of the Python pre/post-processing
     ├── ocr.js           PP-OCR port: DB boxes (contours, min-area rect, unclip), crops, CTC decoding
     ├── sam.js           SAM 2 / EdgeTAM: encode once, decode each tap's point prompts
+    ├── view3d.js        3D point-cloud view of MoGe-2's point map (WebGL2, no library) and the PLY export
 ├── licenses/            license texts that travel with redistributed weights (generated)
     ├── render.js        drawing (boxes, faces, skeletons incl. whole body, depth, alpha, text lines, masks and prompts, class maps, super-resolution split view)
     └── imgproc.js       resampling (canvas, PIL- and OpenCV-compatible: linear, cubic, warpAffine), NMS, colour maps

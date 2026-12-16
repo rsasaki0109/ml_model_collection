@@ -1,46 +1,79 @@
 # ml_model_collection
 
-> A collection of reproducible, comparable, and deployment-ready ML models.
+<!-- BEGIN:pitch -->
+**61 vision models across 16 tasks: every license checked, every number measured here, every model a plain ONNX file. 24 of them run in your browser.**
+<!-- END:pitch -->
 
-Pick a model by **Task × License × Hardware requirements × Runtime** — not by scrolling through hundreds of files.
-Every number below was measured by a script in this repo, under the conditions recorded next to it.
+<h3 align="center"><a href="https://rsasaki0109.github.io/ml_model_collection/web/">▶ Try it in your browser</a></h3>
+<p align="center">On your own phone or PC: sample clip, camera or your photos. Nothing is uploaded; once a model has run, it works offline.</p>
+
+<table>
+<tr>
+<td width="50%"><a href="https://rsasaki0109.github.io/ml_model_collection/web/#model=ppocrv6_small"><img src="assets/web_ocr.jpg" alt="OCR in the browser: PP-OCRv6-small reads English and Japanese lines, slanted text included"></a><br><b>Read text</b> — PP-OCRv6, Japanese included</td>
+<td width="50%"><a href="https://rsasaki0109.github.io/ml_model_collection/web/#model=edgetam"><img src="assets/web_sam.jpg" alt="Tap to cut out: EdgeTAM segments the van from two taps"></a><br><b>Tap to cut out</b> — EdgeTAM / SAM 2.1, two taps on the van</td>
+</tr>
+<tr>
+<td width="50%"><a href="https://rsasaki0109.github.io/ml_model_collection/web/#model=safmn_x4"><img src="assets/web_sr.jpg" alt="Upscale x4: bicubic on the left, SAFMN-x4 on the right, zoomed 2x"></a><br><b>Upscale ×4</b> — bicubic ⟷ SAFMN-x4, split view and zoom</td>
+<td width="50%"><a href="https://rsasaki0109.github.io/ml_model_collection/web/#model=dwpose_s"><img src="assets/web_wholebody.jpg" alt="Whole-body pose: DWPose-s, 133 keypoints per person"></a><br><b>Whole body</b> — DWPose-s, 133 keypoints per person</td>
+</tr>
+</table>
 
 <!-- BEGIN:toc -->
-- **Tasks:** [Object detection](#object-detection) · [Depth estimation](#depth-estimation) · [Segmentation](#segmentation) · [Pose estimation](#pose-estimation) · [Optical flow](#optical-flow) · [Super-resolution (x4)](#super-resolution-x4) · [Background removal / matting](#background-removal--matting) · [Face detection](#face-detection) · [OCR (scene text)](#ocr-scene-text) · [Feature matching](#feature-matching) · [Multi-object tracking](#multi-object-tracking) · [Image classification](#image-classification) · [Point tracking](#point-tracking) · [Image captioning](#image-captioning) · [Whole-body pose](#whole-body-pose) · [Visual place recognition](#visual-place-recognition)
-- **This repo:** [Task overview](#tasks) · [Try it in your browser](#try-it-in-your-browser) · [Find a model](#find-a-model) · [Principles](#principles) · [Quick start](#quick-start) · [Layout](#layout) · [Contributing](#contributing) · [License](#license)
+[Why this collection](#why-this-collection) · [Tasks](#tasks) · [Quick start](#quick-start) · [Models by task](#models-by-task) · [The browser demo](#the-browser-demo) · [Find a model](#find-a-model) · [Command-line tools](#command-line-tools) · [Principles](#principles) · [Layout](#layout) · [Contributing](#contributing) · [License](#license)
 <!-- END:toc -->
+
+## Why this collection
+
+- **🟢🟡🔴 License-checked, per component.** Code and weights licenses are recorded separately, each with an evidence link; when upstream says nothing we write `unknown`, never "probably fine". The traps are flagged where you pick the model: Depth-Anything-V2-**S** weights are Apache-2.0 but **B** is non-commercial; SegFormer's code *and* weights are NVIDIA non-commercial; every released place-recognition model is trained on non-commercial data; YOLO11/YOLO26 are AGPL-3.0.
+- **📏 Measured here, with the conditions next to the number.** Accuracy is measured on the exported ONNX file, not copied from the paper; latency and peak VRAM come only from [`tools/benchmark.py`](tools/benchmark.py), recorded with GPU, runtime, precision, batch, input shape and the file's SHA-256. Paper numbers are shown too, labelled "reported".
+- **📦 One ONNX file, everywhere.** Each model is a plain ONNX file plus a short pre/post-processing runner, pinned to an upstream commit and reproducible from source. The same file runs with ONNX Runtime on CPU, CUDA and TensorRT, and in the browser (WebAssembly / WebGPU), where the JavaScript port is checked against the Python runner in CI.
+
+## Tasks
+
+<!-- BEGIN:task_index -->
+| Task | Models | In browser | Weights licenses | Best measured accuracy | Fastest on T4 TensorRT FP16<br>(model-only latency) |
+|---|---|---|---|---|---|
+| [Object detection](object_detection/README.md) | 14 | [▶ 5](https://rsasaki0109.github.io/ml_model_collection/web/#model=dfine_n) | 🟢11 🟡2 ⚪1 | COCO AP **53.5** — RT-DETRv4-M | RF-DETR-N — 3.7 ms |
+| [Segmentation](segmentation/README.md) | 5 | [▶ 3](https://rsasaki0109.github.io/ml_model_collection/web/#model=edgetam) | 🟢4 🔴1 | COCO mask AP **40.1** — RF-DETR-Seg-N | RF-DETR-Seg-N — 5.1 ms |
+| [Depth estimation](depth_estimation/README.md) | 4 | [▶ 2](https://rsasaki0109.github.io/ml_model_collection/web/#model=depth_anything_v2_small) | 🟢3 🔴1 | NYUv2 AbsRel **0.06** — Depth-Anything-V2-B | Depth-Anything-3-S — 5.2 ms |
+| [Pose estimation](pose_estimation/README.md) | 3 | [▶ 1](https://rsasaki0109.github.io/ml_model_collection/web/#model=yolo26n_pose) | 🟢2 🟡1 | COCO keypoint AP **68.0** — RTMPose-s | YOLO26n-pose — 4.5 ms |
+| [Optical flow](optical_flow/README.md) | 3 | – | 🟢3 | Sintel final EPE **2.777** — NeuFlow-v2 | NeuFlow-v2 — 16.5 ms |
+| [Super-resolution (x4)](super_resolution/README.md) | 3 | [▶ 3](https://rsasaki0109.github.io/ml_model_collection/web/#model=safmn_x4) | 🟢3 | Urban100 PSNR-Y **25.98** — SAFMN-x4 | realesr-general-x4v3 — 12.9 ms |
+| [Background removal / matting](background_removal/README.md) | 3 | [▶ 1](https://rsasaki0109.github.io/ml_model_collection/web/#model=rvm_mobilenetv3) | 🟢2 🟡1 | DIS-VD S-measure **0.895** — BEN2-Base | BiRefNet-lite — 93.2 ms |
+| [Face detection](face_detection/README.md) | 3 | [▶ 1](https://rsasaki0109.github.io/ml_model_collection/web/#model=yunet_n) | 🟢2 🔴1 | WIDER FACE hard AP **83.73** — RetinaFace-MV2 | YuNet-n — 4.5 ms |
+| [OCR (scene text)](ocr/README.md) | 3 | [▶ 3](https://rsasaki0109.github.io/ml_model_collection/web/#model=ppocrv6_small) | 🟢3 | ICDAR2015 end-to-end H-mean **30.5** — PP-OCRv6-small | PP-OCRv5-mobile-EN — 5.0 ms |
+| [Feature matching](feature_matching/README.md) | 3 | – | 🟢2 🔴1 | HPatches H-AUC@3px **70.1** — RaCo-ALIKED+LightGlue | SuperPoint+LightGlue — 30.8 ms |
+| [Multi-object tracking](tracking/README.md) | 3 | – | 🟢3 | MOT17-train HOTA **40.6** — ByteTrack | ByteTrack — 6.1 ms |
+| [Image classification](image_classification/README.md) | 4 | [▶ 3](https://rsasaki0109.github.io/ml_model_collection/web/#model=mobilenetv4_conv_medium) | 🟢4 | ImageNetV2 top-1 **70.51** — SigLIP2-B/16 (zero-shot) | MobileNetV4-Conv-S — 1.0 ms |
+| [Point tracking](point_tracking/README.md) | 2 | – | 🟢2 | TAP-Vid DAVIS AJ **59.3** — BootsTAPIR-online | BootsTAPIR-online-fast — 51.8 ms |
+| [Image captioning](image_captioning/README.md) | 2 | – | 🟢2 | COCO CIDEr **123.6** — Florence-2-base | Florence-2-base — 40.5 ms |
+| [Whole-body pose](wholebody_pose/README.md) | 3 | [▶ 2](https://rsasaki0109.github.io/ml_model_collection/web/#model=dwpose_s) | 🟢3 | COCO-WholeBody whole AP **68.8** — RTMW-l-384 | DWPose-s — 7.7 ms |
+| [Visual place recognition](place_recognition/README.md) | 3 | – | 🟢3 | SPED R@1 **90.3** — MegaLoc | EigenPlaces-R50 — 3.7 ms |
+<!-- END:task_index -->
+
+<sub>🟢 permissive · 🟡 copyleft · 🔴 non-commercial / restricted · ⚪ unknown (weights license). Each task section under [Models by task](#models-by-task) shows a comparison GIF on the same clip and a summary table: accuracy measured here on the exported ONNX file, mean model-only latency (batch 1, ONNX Runtime 1.22) and the lowest peak VRAM on a Colab Tesla T4. Reported numbers, input sizes, other hardware and per-runtime VRAM are in each task's README; every number comes from a recorded `accuracy.yaml` / `benchmarks.yaml` with its conditions. `*` = weights license inherited from the repository / release ([docs/licenses.md](docs/licenses.md)). Tables are generated by `python tools/build_readme.py`.</sub>
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python tools/fetch_model.py yolox_s       # download + sha256 check (or export from pinned upstream)
+python tools/run_video.py --model yolox_s --input assets/demo.mp4
+```
+
+Every tool takes `--model <name>` or `--task <task>`. Finding, benchmarking and evaluating models: [Command-line tools](#command-line-tools).
+
+## Models by task
+
+Open a task for its summary table: license, accuracy measured here, T4 latency and VRAM. Each task's README has the full table, the reported numbers and per-model notes.
 
 ![Object detection comparison: D-FINE-N, D-FINE-S, DEIM-D-FINE-S, RT-DETRv4-S, RF-DETR-S, YOLO26n on the same clip](assets/object_detection_comparison.gif)
 
 <sub>Current real-time SOTA, small sizes: same frames, same tile size, six models ([line-up](object_detection/comparison.yaml), [why these](docs/sota/object_detection.md)). Regenerate with `python tools/make_comparison.py --task object_detection --input assets/demo.mp4`.
 Video: "Road traffic on Stritarjeva street" by Sounds of Changes, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Road_traffic_on_Stritarjeva_street.webm) — trimmed, scaled, and annotated with model outputs ([details](assets/README.md)).</sub>
 
-## Tasks
-
-<!-- BEGIN:task_index -->
-| Task | Models | Weights licenses | Best measured accuracy | Fastest on T4 TensorRT FP16<br>(model-only latency) |
-|---|---|---|---|---|
-| [Object detection](#object-detection) | 14 | 🟢11 🟡2 ⚪1 | COCO AP **53.5** — RT-DETRv4-M | RF-DETR-N — 3.7 ms |
-| [Segmentation](#segmentation) | 5 | 🟢4 🔴1 | COCO mask AP **40.1** — RF-DETR-Seg-N | RF-DETR-Seg-N — 5.1 ms |
-| [Depth estimation](#depth-estimation) | 4 | 🟢3 🔴1 | NYUv2 AbsRel **0.06** — Depth-Anything-V2-B | Depth-Anything-3-S — 5.2 ms |
-| [Pose estimation](#pose-estimation) | 3 | 🟢2 🟡1 | COCO keypoint AP **68.0** — RTMPose-s | YOLO26n-pose — 4.5 ms |
-| [Optical flow](#optical-flow) | 3 | 🟢3 | Sintel final EPE **2.777** — NeuFlow-v2 | NeuFlow-v2 — 16.5 ms |
-| [Super-resolution (x4)](#super-resolution-x4) | 3 | 🟢3 | Urban100 PSNR-Y **25.98** — SAFMN-x4 | realesr-general-x4v3 — 12.9 ms |
-| [Background removal / matting](#background-removal--matting) | 3 | 🟢2 🟡1 | DIS-VD S-measure **0.895** — BEN2-Base | BiRefNet-lite — 93.2 ms |
-| [Face detection](#face-detection) | 3 | 🟢2 🔴1 | WIDER FACE hard AP **83.73** — RetinaFace-MV2 | YuNet-n — 4.5 ms |
-| [OCR (scene text)](#ocr-scene-text) | 3 | 🟢3 | ICDAR2015 end-to-end H-mean **30.5** — PP-OCRv6-small | PP-OCRv5-mobile-EN — 5.0 ms |
-| [Feature matching](#feature-matching) | 3 | 🟢2 🔴1 | HPatches H-AUC@3px **70.1** — RaCo-ALIKED+LightGlue | SuperPoint+LightGlue — 30.8 ms |
-| [Multi-object tracking](#multi-object-tracking) | 3 | 🟢3 | MOT17-train HOTA **40.6** — ByteTrack | ByteTrack — 6.1 ms |
-| [Image classification](#image-classification) | 4 | 🟢4 | ImageNetV2 top-1 **70.51** — SigLIP2-B/16 (zero-shot) | MobileNetV4-Conv-S — 1.0 ms |
-| [Point tracking](#point-tracking) | 2 | 🟢2 | TAP-Vid DAVIS AJ **59.3** — BootsTAPIR-online | BootsTAPIR-online-fast — 51.8 ms |
-| [Image captioning](#image-captioning) | 2 | 🟢2 | COCO CIDEr **123.6** — Florence-2-base | Florence-2-base — 40.5 ms |
-| [Whole-body pose](#whole-body-pose) | 3 | 🟢3 | COCO-WholeBody whole AP **68.8** — RTMW-l-384 | DWPose-s — 7.7 ms |
-| [Visual place recognition](#visual-place-recognition) | 3 | 🟢3 | SPED R@1 **90.3** — MegaLoc | EigenPlaces-R50 — 3.7 ms |
-<!-- END:task_index -->
-
-<sub>🟢 permissive · 🟡 copyleft · 🔴 non-commercial / restricted · ⚪ unknown (weights license). Every task section below shows a comparison GIF on the same clip and a summary table: accuracy measured here on the exported ONNX file, mean model-only latency (batch 1, ONNX Runtime 1.22) and the lowest peak VRAM on a Colab Tesla T4. Reported numbers, input sizes, other hardware and per-runtime VRAM are in each task's README; every number comes from a recorded `accuracy.yaml` / `benchmarks.yaml` with its conditions. `*` = weights license inherited from the repository / release ([docs/licenses.md](docs/licenses.md)). Tables are generated by `python tools/build_readme.py`.</sub>
-
-## Object detection
+<details>
+<summary><b>Object detection</b></summary>
 
 <!-- BEGIN:object_detection_summary -->
 | Model | License<br>code / weights | COCO AP<br>(measured) | T4 TensorRT FP16<br>ms | T4 CUDA FP32<br>ms | Peak VRAM<br>(T4, lowest) |
@@ -67,7 +100,10 @@ Video: "Road traffic on Stritarjeva street" by Sounds of Changes, [CC BY 3.0](ht
 
 How these models relate to the current state of the art, and which models are planned next: [docs/sota/object_detection.md](docs/sota/object_detection.md) (surveyed 2026-09-30).
 
-## Depth estimation
+</details>
+
+<details>
+<summary><b>Depth estimation</b></summary>
 
 ![Depth estimation comparison on the same clip](assets/depth_estimation_comparison.gif)
 
@@ -84,7 +120,10 @@ How these models relate to the current state of the art, and which models are pl
 
 Depth-Anything-3-S is the newest (2025-11). Depth-Anything-V2-S and -B share code and architecture, but only **S** has Apache-2.0 weights — **B** is CC-BY-NC-4.0. Relative outputs are per-frame normalised in the GIF. Survey: [docs/sota/depth_estimation.md](docs/sota/depth_estimation.md).
 
-## Segmentation
+</details>
+
+<details>
+<summary><b>Segmentation</b></summary>
 
 ![Segmentation comparison on the same clip](assets/segmentation_comparison.gif)
 
@@ -102,7 +141,10 @@ Depth-Anything-3-S is the newest (2025-11). Depth-Anything-V2-S and -B share cod
 
 Instance (RF-DETR-Seg) and semantic (ADE20K, 150 classes) models side by side. SegFormer-B0 is tiny and has a ready-made ONNX on the Hub, but its code **and** weights are NVIDIA non-commercial — it is here as a license-trap example. Survey: [docs/sota/segmentation.md](docs/sota/segmentation.md).
 
-## Pose estimation
+</details>
+
+<details>
+<summary><b>Pose estimation</b></summary>
 
 ![Pose estimation comparison on the same clip](assets/pose_estimation_comparison.gif)
 
@@ -118,7 +160,10 @@ Instance (RF-DETR-Seg) and semantic (ADE20K, 150 classes) models side by side. S
 
 COCO-17 keypoints. Speed cells are model-only ms / FPS plus end-to-end ms per frame (pre/post-processing included; for top-down RTMPose that means D-FINE-N person detection plus one batched pass over every person crop in the demo frame). RTMPose's measured AP also covers the whole pipeline with D-FINE-N boxes; RTMO and YOLO26n-pose are one-stage. The mmpose ONNX files are **Body7** weights (7 datasets, each with its own terms). Survey: [docs/sota/pose_estimation.md](docs/sota/pose_estimation.md).
 
-## Optical flow
+</details>
+
+<details>
+<summary><b>Optical flow</b></summary>
 
 ![Optical flow comparison on the same clip](assets/optical_flow_comparison.gif)
 
@@ -134,7 +179,10 @@ COCO-17 keypoints. Speed cells are model-only ms / FPS plus end-to-end ms per fr
 
 Dense two-frame flow, previous frame → current frame; colour = direction, saturation = magnitude (≥ 20 px fully saturated), blended over the grayscale frame. All three checkpoints were trained without Sintel, so the Sintel-train EPE is zero-shot; upstream evaluates at the native 1024×436, the measured column runs the deployed fixed 432×768 graph. **Every released flow checkpoint is trained on FlyingChairs / FlyingThings3D, whose terms are research-only** — the code and weights licenses do not change that. Survey: [docs/sota/optical_flow.md](docs/sota/optical_flow.md).
 
-## Super-resolution (x4)
+</details>
+
+<details>
+<summary><b>Super-resolution (x4)</b></summary>
 
 ![Super-resolution comparison on the same clip](assets/super_resolution_comparison.gif)
 
@@ -150,7 +198,10 @@ Dense two-frame flow, previous frame → current frame; colour = direction, satu
 
 Each tile is a zoomed crop: left half bicubic upscaling of the low-resolution input, right half the model. Video runs and benchmarks downscale every frame to 320×180 (bicubic) and upscale it x4 to 1280×720; the graphs themselves take any size. PSNR-Y follows BasicSR (BT.601 Y, 4 px border). The Real-ESRGAN models are GAN-trained for real-world images, so PSNR is not their target. **DIV2K (in DF2K) is "for academic research purpose only"** — permissive code and weights do not change the training-data terms. Survey: [docs/sota/super_resolution.md](docs/sota/super_resolution.md).
 
-## Background removal / matting
+</details>
+
+<details>
+<summary><b>Background removal / matting</b></summary>
 
 ![Background removal comparison on the same clip](assets/background_removal_comparison.gif)
 
@@ -166,7 +217,10 @@ Each tile is a zoomed crop: left half bicubic upscaling of the low-resolution in
 
 Predicted alpha composited over a solid green background. BiRefNet-lite and BEN2 are single-image dichotomous-segmentation models (any salient object, 1024×1024 input); RVM is a recurrent *human* video matting model (source resolution, state carried across frames), so DIS-VD — a general-object benchmark — is outside what it was trained for. **DIS5K, used by BiRefNet and BEN2, is non-commercial**; RMBG-2.0 (same architecture as BiRefNet) has CC BY-NC 4.0 weights and is not included. Survey: [docs/sota/background_removal.md](docs/sota/background_removal.md).
 
-## Face detection
+</details>
+
+<details>
+<summary><b>Face detection</b></summary>
 
 ![Face detection comparison on the same clip](assets/face_detection_comparison.gif)
 
@@ -182,7 +236,10 @@ Predicted alpha composited over a solid green background. BiRefNet-lite and BEN2
 
 Boxes plus five landmarks; the strip at the bottom of each tile enlarges the highest-scoring faces (faces in the demo clip are ~10 px tall). YuNet and RetinaFace run at the source resolution, SCRFD at 640×640 (its graph's outputs are fixed), each as in its upstream WIDER FACE protocol. **WIDER FACE — the training set of all three — is CC BY-NC-ND**, and **InsightFace's pretrained models (SCRFD) are non-commercial research only**; mirrors that relabel SCRFD as MIT contradict upstream. Survey: [docs/sota/face_detection.md](docs/sota/face_detection.md).
 
-## OCR (scene text)
+</details>
+
+<details>
+<summary><b>OCR (scene text)</b></summary>
 
 ![OCR comparison on the same clip](assets/ocr_comparison.gif)
 
@@ -198,7 +255,10 @@ Boxes plus five landmarks; the strip at the bottom of each tile enlarges the hig
 
 Detection (DB) + recognition (CTC) pipelines from PaddleOCR's official ONNX files, re-implemented pre/post-processing (no Paddle dependency). Speed cells: model-only = text detector; end-to-end = detection + cropping + batched recognition of every line in the demo frame. The reported numbers are PaddleOCR's own multi-scenario benchmark, not ICDAR; the measured ICDAR2015 numbers are zero-shot and penalise line-level detectors, since ICDAR2015 annotates single words. Survey: [docs/sota/ocr.md](docs/sota/ocr.md).
 
-## Feature matching
+</details>
+
+<details>
+<summary><b>Feature matching</b></summary>
 
 ![Feature matching comparison on the same clip](assets/feature_matching_comparison.gif)
 
@@ -214,7 +274,10 @@ Detection (DB) + recognition (CTC) pipelines from PaddleOCR's official ONNX file
 
 Sparse keypoints + LightGlue between consecutive frames (each line: previous → current position, colour = match score). End-to-end ONNX pipelines from [fabio-sim/LightGlue-ONNX](https://github.com/fabio-sim/LightGlue-ONNX), 1024 keypoints, 448×800 per frame for video. HPatches uses the glue-factory protocol (short side 480, weighted DLT, corner-error AUC). **SuperPoint's weights are Magic Leap non-commercial** — included only as the classic reference; RaCo-ALIKED and DISK are permissive end to end. Survey: [docs/sota/feature_matching.md](docs/sota/feature_matching.md).
 
-## Multi-object tracking
+</details>
+
+<details>
+<summary><b>Multi-object tracking</b></summary>
 
 ![Tracking comparison on the same clip](assets/tracking_comparison.gif)
 
@@ -230,7 +293,10 @@ Sparse keypoints + LightGlue between consecutive frames (each line: previous →
 
 Tracking by detection on D-FINE-S person boxes (Apache-2.0 detector, COCO-only). The three trackers are implemented from scratch in NumPy for this repository (`tools/mlmc/tracking.py`, Apache-2.0) from the papers and published defaults — the popular reference code is MIT but its Kalman filter comes from GPL-3.0 DeepSORT, and the common libraries (boxmot, Ultralytics) are AGPL-3.0. Speed cells: model-only = detector; end-to-end = detector + tracker. MOT17-train numbers use our COCO detector, so they compare trackers here, not with the MOTChallenge leaderboard (MOT-trained detectors). Survey: [docs/sota/tracking.md](docs/sota/tracking.md).
 
-## Image classification
+</details>
+
+<details>
+<summary><b>Image classification</b></summary>
 
 ![Image classification comparison on the same clip](assets/image_classification_comparison.gif)
 
@@ -247,7 +313,10 @@ Tracking by detection on D-FINE-S person boxes (Apache-2.0 detector, COCO-only).
 
 ImageNet-1k classes, top-5 per frame. Supervised models use timm's evaluation transform (shorter side to size / crop_pct, bicubic, centre crop); SigLIP 2 classifies zero-shot by cosine similarity with precomputed text embeddings of the 1000 class prompts. Measured on ImageNetV2 matched-frequency (ImageNet-1k val is gated behind its terms of access). **Every supervised checkpoint is trained on ImageNet-1k, whose terms are non-commercial research** — permissive weight tags do not change that (timm's own README says so); ConvNeXt V2 (CC BY-NC), FastViT and MobileCLIP (Apple research licenses) are not included. Survey: [docs/sota/image_classification.md](docs/sota/image_classification.md).
 
-## Point tracking
+</details>
+
+<details>
+<summary><b>Point tracking</b></summary>
 
 ![Point tracking comparison on the same clip](assets/point_tracking_comparison.gif)
 
@@ -262,7 +331,10 @@ ImageNet-1k classes, top-5 per frame. Supervised models use timm's evaluation tr
 
 Tracking any point (TAP), causally frame by frame: a 16×16 grid of points is placed on the first frame and followed with short trails (occluded points hidden). Online BootsTAPIR (DeepMind, Apache-2.0 code and weights) exported as a query-feature encoder plus a per-frame graph with causal state; the fast variant uses 1 refinement iteration instead of 4. **CoTracker2/3 (Meta) are CC BY-NC 4.0** and TAPTR / DELTA are non-commercial, so they are not included. Survey: [docs/sota/point_tracking.md](docs/sota/point_tracking.md).
 
-## Image captioning
+</details>
+
+<details>
+<summary><b>Image captioning</b></summary>
 
 ![Image captioning comparison on the same clip](assets/image_captioning_comparison.gif)
 
@@ -277,7 +349,10 @@ Tracking any point (TAP), causally frame by frame: a 16×16 grid of points is pl
 
 Small vision-language models run from plain ONNX Runtime + `tokenizers` (no transformers at run time): vision encoder, token embeddings and a merged decoder with KV cache, greedy decoding. Speed cells: model-only = vision encoder; end-to-end = the whole caption. Florence-2 is a captioning-trained encoder-decoder (`<CAPTION>` task); SmolVLM is a chat model prompted for one short sentence, so its COCO CIDEr is not comparable with caption-trained models. Excluded for licensing: Qwen2.5-VL-3B (Qwen research license), PaliGemma (Gemma terms), FastVLM / MobileCLIP (Apple research license), LFM2-VL (revenue cap). Survey: [docs/sota/image_captioning.md](docs/sota/image_captioning.md).
 
-## Whole-body pose
+</details>
+
+<details>
+<summary><b>Whole-body pose</b></summary>
 
 ![Whole-body pose comparison on the same clip](assets/wholebody_pose_comparison.gif)
 
@@ -293,7 +368,10 @@ Small vision-language models run from plain ONNX Runtime + `tokenizers` (no tran
 
 COCO-WholeBody 133 keypoints (body, feet, 68 face, 2x21 hand) from official mmpose ONNX files, top-down on D-FINE-N person boxes (same runner as RTMPose-s). **COCO-WholeBody is research / non-commercial only, and RTMW's Cocktail14 adds more non-commercial sets (Human-Art, LaPa, InterHand2.6M)** — the Apache-2.0 code and weights do not lift that. Note: the mmpose README's "RTMW-m" ONNX link points to an s-width model. Survey: [docs/sota/wholebody_pose.md](docs/sota/wholebody_pose.md).
 
-## Visual place recognition
+</details>
+
+<details>
+<summary><b>Visual place recognition</b></summary>
 
 ![Place recognition comparison on the same clip](assets/place_recognition_comparison.gif)
 
@@ -309,9 +387,11 @@ COCO-WholeBody 133 keypoints (body, feet, 68 face, 2x21 hand) from official mmpo
 
 Global image descriptors for retrieval / SLAM loop closure; the GIF insets the most similar frame at least 1 s earlier. CosPlace and EigenPlaces are exported from the official code (the ONNX accepts any input size; evaluation at native resolution); MegaLoc is the official ONNX. **Every released VPR model is trained on research-only or non-commercial data** (SF-XL research form, GSV-Cities CC BY-NC-ND, MSLS, ScanNet terms) — MIT code and weights notwithstanding; SALAD / CliqueMining are GPL-3.0 and MixVPR has no license. Survey: [docs/sota/place_recognition.md](docs/sota/place_recognition.md).
 
-## Try it in your browser
+</details>
 
-Run 24 of the models on **your own phone or PC** — object detection, face detection, pose and whole-body pose, classification, depth, background removal, text recognition (OCR, Japanese included), tap-to-cut-out segmentation (SAM 2), scene parsing and ×4 super-resolution — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded. Compare two models side by side on the same frame, or press **⏱ Benchmark** to measure how fast each model runs on your device and copy the table. Install it as an app and it works offline with the models you have already run.
+## The browser demo
+
+Run 24 of the models on **your own phone or PC** — object detection, face detection, pose and whole-body pose, classification, depth (MoGe-2's point map in 3D, saved as PLY), background removal, text recognition (OCR, Japanese included), tap-to-cut-out segmentation (SAM 2), scene parsing and ×4 super-resolution — with ONNX Runtime Web (WebAssembly on any device, WebGPU where available), on the sample clip, your camera or your own photos. Nothing is uploaded. Compare two models side by side on the same frame, or press **⏱ Benchmark** to measure how fast each model runs on your device and copy the table. Install it as an app and it works offline with the models you have already run.
 
 ```bash
 python -m http.server 8000      # from the repository root, then open http://localhost:8000/web/
@@ -337,28 +417,7 @@ yolox_s       🟢 Apache-2.0 / 🟢 Apache-2.0*  Tesla T4 (Colab)  onnxruntime-
 Filters: `--task`, `--license {permissive,copyleft,restricted}` (applies to code **and** weights; `unknown` never matches), `--max-vram-mb` / `--vram-tier`, `--hardware-class`, `--runtime`, `--max-latency-ms`.
 Hardware filters only match **measured** records — nothing is assumed to fit without a benchmark.
 
-## Principles
-
-1. **Compare, don't hoard.** A small number of models with comparable, trustworthy information beats a large number of opaque files.
-2. **License per component.** Source code, pretrained weights, training data and runtime dependencies are recorded separately, each with an evidence link. When upstream says nothing, we write `unknown` — we never infer "commercial use OK".
-3. **No number without conditions.** VRAM, latency and FPS are only written by [`tools/benchmark.py`](tools/benchmark.py), together with hardware, runtime, precision, batch size, input shape and the artifact's SHA-256. Nothing is estimated.
-4. **Reproducible from source.** Each model pins the upstream commit and either downloads a hash-checked file or runs an `export.py`. `weights/provenance.json` records where every artifact came from.
-5. **Attributes, not folders.** License, VRAM, hardware, runtime and precision are metadata, not directory levels, so a model never has to be in two places.
-
-### VRAM tiers
-
-| Tier | Peak VRAM | Typical hardware |
-|---|---|---|
-| Tiny | ≤ 2 GB | Edge devices, iGPU, any discrete GPU |
-| Light | ≤ 4 GB | Low-end GPUs, affordable laptops |
-| Consumer | ≤ 8 GB | Gaming laptops, mainstream desktop GPUs |
-| Performance | ≤ 16 GB | Upper consumer desktop GPUs |
-| Large | ≤ 24 GB | High-end consumer GPUs |
-| Huge | > 24 GB | Workstation / data center |
-
-A tier is a property of a **measurement**, not of a model: the same model can be Tiny at FP16/batch 1 and Consumer at FP32/batch 16. See [docs/hardware.md](docs/hardware.md).
-
-## Quick start
+## Command-line tools
 
 ```bash
 pip install -r requirements.txt          # onnxruntime-gpu, opencv, pyyaml, nvidia-ml-py, torch...
@@ -395,6 +454,27 @@ python tools/evaluate.py --task object_detection --coco-root /data/coco
 # 6. regenerate tables, validate metadata
 python tools/build_readme.py && python tools/validate.py
 ```
+
+## Principles
+
+1. **Compare, don't hoard.** A small number of models with comparable, trustworthy information beats a large number of opaque files.
+2. **License per component.** Source code, pretrained weights, training data and runtime dependencies are recorded separately, each with an evidence link. When upstream says nothing, we write `unknown` — we never infer "commercial use OK".
+3. **No number without conditions.** VRAM, latency and FPS are only written by [`tools/benchmark.py`](tools/benchmark.py), together with hardware, runtime, precision, batch size, input shape and the artifact's SHA-256. Nothing is estimated.
+4. **Reproducible from source.** Each model pins the upstream commit and either downloads a hash-checked file or runs an `export.py`. `weights/provenance.json` records where every artifact came from.
+5. **Attributes, not folders.** License, VRAM, hardware, runtime and precision are metadata, not directory levels, so a model never has to be in two places.
+
+### VRAM tiers
+
+| Tier | Peak VRAM | Typical hardware |
+|---|---|---|
+| Tiny | ≤ 2 GB | Edge devices, iGPU, any discrete GPU |
+| Light | ≤ 4 GB | Low-end GPUs, affordable laptops |
+| Consumer | ≤ 8 GB | Gaming laptops, mainstream desktop GPUs |
+| Performance | ≤ 16 GB | Upper consumer desktop GPUs |
+| Large | ≤ 24 GB | High-end consumer GPUs |
+| Huge | > 24 GB | Workstation / data center |
+
+A tier is a property of a **measurement**, not of a model: the same model can be Tiny at FP16/batch 1 and Consumer at FP32/batch 16. See [docs/hardware.md](docs/hardware.md).
 
 ## Layout
 
