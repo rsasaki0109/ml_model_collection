@@ -75,6 +75,8 @@ export function recipeEntries(catalog, t) {
 }
 
 const msOf = (o) => o.ms.pre + o.ms.infer + o.ms.post;
+/** A recipe's time: the sum of its stages (a stage shared with the other compare panel counts in both). */
+const cost = (stages) => ({ pre: 0, infer: stages.reduce((a, st) => a + st.ms, 0), post: 0 });
 
 class Recipe {
   constructor(model, ctx) {
@@ -98,11 +100,25 @@ class Recipe {
 
   reset() { for (const p of this.parts) p.reset?.(); }
 
-  /** Run the stages in order on the same frame; returns [outputs], and the per-stage times as ``stages``. */
+  /**
+   * Run the stages in order on the same frame; returns [outputs], and the per-stage times as ``stages``.
+   * In compare mode both panels get the same frame object: a stage with the same model and
+   * settings (two trackers on D-FINE-N) runs once, and the other panel reuses its output
+   * (``src._shared``, set per frame by the page; the outputs are not modified downstream).
+   */
   async runParts(src, W, H) {
-    const outs = [];
-    for (const p of this.parts) outs.push(await p.run(src, W, H));
-    const stages = outs.map((o, i) => ({ name: this.parts[i].model.display_name, ms: msOf(o) }));
+    const outs = [], shared = [];
+    for (const p of this.parts) {
+      const key = `${p.model.name} ${JSON.stringify(p.s)}`, cache = src._shared;
+      let run = cache?.get(key);
+      shared.push(Boolean(run));
+      if (!run) {
+        run = p.run(src, W, H);
+        cache?.set(key, run);
+      }
+      outs.push(await run);
+    }
+    const stages = outs.map((o, i) => ({ name: this.parts[i].model.display_name, ms: msOf(o), shared: shared[i] }));
     return { outs, stages };
   }
 }
@@ -113,13 +129,11 @@ class FaceBlur extends Recipe {
 
   async run(src, W, H) {
     this.parts[0].s = { ...this.parts[0].s, score_thr: this.s.score_thr }; // the page's threshold slider
-    const t0 = performance.now();
     const { outs, stages } = await this.runParts(src, W, H);
     const items = outs[0].result.items;
-    const ms = performance.now() - t0;
     return {
       result: { kind: "anonymized", items, block: this.s.block, stages },
-      ms: { pre: 0, infer: ms, post: 0 },
+      ms: cost(stages),
     };
   }
 }
@@ -127,7 +141,6 @@ class FaceBlur extends Recipe {
 /** MoGe-2 point map + SegFormer classes sampled at each point: a labelled 3D point cloud. */
 class Labeled3d extends Recipe {
   async run(src, W, H) {
-    const t0 = performance.now();
     const { outs, stages } = await this.runParts(src, W, H);
     const t1 = performance.now();
     const depth = outs[0].result, sem = outs[1].result;
@@ -146,7 +159,7 @@ class Labeled3d extends Recipe {
     stages.push({ name: "labels → points", ms: performance.now() - t1 });
     return {
       result: { ...depth, semantic: sem, labels, classRgb, stages },
-      ms: { pre: 0, infer: performance.now() - t0, post: 0 },
+      ms: cost(stages),
     };
   }
 }
@@ -183,7 +196,6 @@ class PeopleCount extends Recipe {
   }
 
   async run(src, W, H) {
-    const t0 = performance.now();
     const { outs, stages } = await this.runParts(src, W, H);
     const t1 = performance.now();
     const dets = outs[0].result.items.filter((d) => d.label === "person");
@@ -210,7 +222,7 @@ class PeopleCount extends Recipe {
         counts: { fwd: this.counter.fwd, back: this.counter.back, seen: this.counter.seen.size },
         stages,
       },
-      ms: { pre: 0, infer: performance.now() - t0, post: 0 },
+      ms: cost(stages),
     };
   }
 }
@@ -239,7 +251,6 @@ class RepCount extends Recipe {
   }
 
   async run(src, W, H) {
-    const t0 = performance.now();
     const { outs, stages } = await this.runParts(src, W, H);
     const t1 = performance.now();
     const poses = outs[0].result.items;
@@ -247,7 +258,7 @@ class RepCount extends Recipe {
     stages.push({ name: "reps", ms: performance.now() - t1 });
     return {
       result: { kind: "reps", poses, ...st, stages },
-      ms: { pre: 0, infer: performance.now() - t0, post: 0 },
+      ms: cost(stages),
     };
   }
 }

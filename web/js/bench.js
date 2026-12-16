@@ -207,9 +207,9 @@ export function initBench(ctx) {
   }
 
   async function createSession(bytes, backend, ext) {
-    const ort = await ctx.loadOrt();
+    const ort = await ctx.loadOrt(backend);
     const opts = { executionProviders: backend === "webgpu" ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all", logSeverityLevel: 3, externalData: ext };
-    const session = await ort.InferenceSession.create(bytes, opts);
+    const session = await ort.InferenceSession.create(backend === "webgpu" ? bytes : bytes.slice(), opts); // the WASM worker may take the buffer
     return { ort, session, used: backend === "webgpu" ? "WebGPU" : `WASM×${ctx.threads()}` };
   }
 

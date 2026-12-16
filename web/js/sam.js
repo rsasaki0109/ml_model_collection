@@ -113,8 +113,10 @@ export class Sam2 {
       lab[i] = BigInt(p.label);
     });
     const T = this.ort.Tensor;
+    // a copy of the image embedding: ONNX Runtime's worker takes the buffers it is sent
+    const emb = Object.fromEntries(Object.entries(this.emb).map(([k, v]) => [k, new T(v.type, v.data.slice(), v.dims)]));
     const feeds = {
-      ...this.emb,
+      ...emb,
       input_points: new T("float32", xy, [1, 1, n, 2]),
       input_labels: new T("int64", lab, [1, 1, n]),
       input_boxes: new T("float32", new Float32Array(0), [1, 0, 4]),
